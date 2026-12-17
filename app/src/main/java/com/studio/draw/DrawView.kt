@@ -34,7 +34,12 @@ class Layer(val name: String) {
     var mode = BlendMode.SRC_OVER
 }
 
-class DrawView(context: Context) : View(context) {
+data class BrushSettings(
+    val startSize: Float = 1f, val startLength: Float = 0f, val endSize: Float = 1f, val endLength: Float = 0f,
+    val minSize: Float = 0.1f, val spacing: Float = 0.12f, val hardness: Float = 0.3f, val stabilizer: Float = 0f,
+)
+
+class DrawView(context: Context, private val root: File) : View(context) {
     var tool = Tool.BRUSH
     var brush = Brush.PEN
     val layers = mutableListOf<Layer>()
@@ -159,7 +164,11 @@ class DrawView(context: Context) : View(context) {
     var brushAlpha = 1f
     var color = Color.BLACK
 
-    private val root = context.filesDir
+    var settings = BrushSettings()
+    private val points = mutableListOf<FloatArray>()
+    private var length = 0f
+    private var seed = 0
+    private var rng = Random(0)
     private val stroke = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
     private val strokeCanvas = Canvas(stroke)
     private val dab = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -264,6 +273,19 @@ class DrawView(context: Context) : View(context) {
                 dir.listFiles()?.forEach { if (it.extension == "png" && it.nameWithoutExtension !in used) it.delete() }
             }.onFailure { post { toast("Autosave failed. Check free storage.") } }
         }
+    }
+
+    fun close() {
+        playing = false
+        removeCallbacks(tick)
+        save()
+        File(root, "thumb.png").outputStream().use {
+            val full = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+            Canvas(full).apply { drawColor(Color.WHITE); drawBitmap(render(0), 0f, 0f, null) }
+            Bitmap.createScaledBitmap(full, 256, 256, true).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        root.setLastModified(System.currentTimeMillis())
+        io.shutdown()
     }
 
     fun start() { marker.writeText("1") }
@@ -403,34 +425,73 @@ class DrawView(context: Context) : View(context) {
         canvas.restore()
     }
 
+    private fun active() = if (eraser) BrushSettings() else settings
+
     private fun segment(sx: Float, sy: Float, pressure: Float) {
-        val p = floatArrayOf(sx, sy)
-        view.invert(inverse)
-        inverse.mapPoints(p)
+        val p = toDoc(sx, sy)
+        val follow = 1f - active().stabilizer
+        val last = points.lastOrNull()
+        val x = if (last == null) p[0] else last[0] + (p[0] - last[0]) * follow
+        val y = if (last == null) p[1] else last[1] + (p[1] - last[1]) * follow
+        val next = floatArrayOf(x, y, pressure)
+        points.add(next)
+        length = line(last ?: next, next, length, null)
+    }
+
+    // Draws one input segment in short pieces so the width can change along it.
+    private fun line(a: FloatArray, b: FloatArray, start: Float, total: Float?): Float {
+        val set = active()
         val kind = if (eraser) Brush.PEN else brush
-        val force = pressure.coerceIn(0.1f, 1f)
-        val w = brushSize * if (kind == Brush.DIP) force * force else force
         val paint = if (eraser) Color.BLACK else color
-        val dx = p[0] - lastX
-        val dy = p[1] - lastY
-        if (kind == Brush.PEN || kind == Brush.DIP || kind == Brush.MARKER) {
-            pen.color = paint
-            pen.strokeWidth = w
-            pen.strokeCap = if (kind == Brush.MARKER) Paint.Cap.SQUARE else Paint.Cap.ROUND
-            strokeCanvas.drawLine(lastX, lastY, p[0], p[1], pen)
-        } else {
-            val length = hypot(dx, dy)
-            val step = max(w * 0.12f, 1f)
-            var at = step - travelled
-            while (at <= length) {
-                stamp(kind, lastX + dx * at / length, lastY + dy * at / length, w / 2, paint)
-                at += step
+        val whole = hypot(b[0] - a[0], b[1] - a[1])
+        val count = max(1, ceil(whole / max(2f, brushSize * 0.2f)).toInt())
+        for (n in 1..count) {
+            val t0 = (n - 1f) / count
+            val t1 = n.toFloat() / count
+            val x0 = a[0] + (b[0] - a[0]) * t0
+            val y0 = a[1] + (b[1] - a[1]) * t0
+            val x1 = a[0] + (b[0] - a[0]) * t1
+            val y1 = a[1] + (b[1] - a[1]) * t1
+            val d = start + whole * t1
+            var taper = 1f
+            if (d < set.startLength) taper *= set.startSize + (1 - set.startSize) * d / set.startLength
+            if (total != null && total - d < set.endLength)
+                taper *= set.endSize + (1 - set.endSize) * (total - d).coerceAtLeast(0f) / set.endLength
+            val force = a[2].coerceIn(set.minSize, 1f)
+            val w = brushSize * taper * if (kind == Brush.DIP) force * force else force
+            if (w < 0.3f) continue
+            if (kind == Brush.PEN || kind == Brush.DIP || kind == Brush.MARKER) {
+                pen.color = paint
+                pen.strokeWidth = w
+                pen.strokeCap = if (kind == Brush.MARKER) Paint.Cap.SQUARE else Paint.Cap.ROUND
+                strokeCanvas.drawLine(x0, y0, x1, y1, pen)
+            } else {
+                val piece = whole / count
+                val step = max(w * set.spacing, 1f)
+                var at = (step - travelled).coerceAtLeast(0f)
+                while (at <= piece && piece > 0) {
+                    stamp(kind, x0 + (x1 - x0) * at / piece, y0 + (y1 - y0) * at / piece, w / 2, paint)
+                    at += step
+                }
+                travelled = (travelled + piece) % step
             }
-            travelled = (travelled + length) % step
+            val r = w / 2 + 2
+            dirty.union(min(x0, x1) - r, min(y0, y1) - r, max(x0, x1) + r, max(y0, y1) + r)
         }
-        val r = w / 2 + 2
-        dirty.union(min(lastX, p[0]) - r, min(lastY, p[1]) - r, max(lastX, p[0]) + r, max(lastY, p[1]) + r)
-        lastX = p[0]; lastY = p[1]
+        return start + whole
+    }
+
+    // The end of a stroke is only known on release, so redraw it with the end taper.
+    private fun finishStroke() {
+        val set = active()
+        if (set.endLength > 0 && set.endSize != 1f) {
+            stroke.eraseColor(0)
+            travelled = 0f
+            rng = Random(seed)
+            var d = 0f
+            for (i in points.indices) d = line(points[max(i - 1, 0)], points[i], d, length)
+        }
+        commit()
     }
 
     private fun stamp(kind: Brush, x: Float, y: Float, r: Float, c: Int) {
@@ -439,8 +500,8 @@ class DrawView(context: Context) : View(context) {
             dab.color = c
             dab.alpha = 110
             repeat(6) {
-                val a = Random.nextFloat() * 6.283f
-                val d = sqrt(Random.nextFloat()) * r
+                val a = rng.nextFloat() * 6.283f
+                val d = sqrt(rng.nextFloat()) * r
                 strokeCanvas.drawCircle(x + cos(a) * d, y + sin(a) * d, max(r * 0.12f, 0.6f), dab)
             }
         } else {
@@ -450,7 +511,7 @@ class DrawView(context: Context) : View(context) {
             dab.color = Color.BLACK
             dab.alpha = if (water) 22 else 30
             dab.shader = RadialGradient(x, y, max(r, 1f), intArrayOf(solid, solid, clear),
-                floatArrayOf(0f, if (water) 0.75f else 0f, 1f), Shader.TileMode.CLAMP)
+                floatArrayOf(0f, active().hardness * 0.95f, 1f), Shader.TileMode.CLAMP)
             strokeCanvas.drawCircle(x, y, r, dab)
         }
     }
@@ -493,7 +554,7 @@ class DrawView(context: Context) : View(context) {
     }
 
     private fun release(e: MotionEvent) {
-        if (drawing) return commit()
+        if (drawing) return finishStroke()
         if (!tap) return
         tap = false
         val (x, y) = toDoc(e.x, e.y).map { floor(it).toInt() }
@@ -515,10 +576,10 @@ class DrawView(context: Context) : View(context) {
         tap = tool == Tool.FILL || tool == Tool.PICK
         if (tap || !writable()) return
         travelled = 0f
-        val p = floatArrayOf(e.x, e.y)
-        view.invert(inverse)
-        inverse.mapPoints(p)
-        lastX = p[0]; lastY = p[1]
+        length = 0f
+        points.clear()
+        seed = Random.nextInt()
+        rng = Random(seed)
         stroke.eraseColor(0)
         dirty.setEmpty()
         drawing = true

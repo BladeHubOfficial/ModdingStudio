@@ -1,6 +1,8 @@
 package com.studio.draw
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import java.io.File
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -37,21 +39,42 @@ import androidx.compose.ui.viewinterop.AndroidView
 
 class MainActivity : ComponentActivity() {
     private lateinit var draw: DrawView
+    private var project by mutableStateOf<File?>(null)
+    private var gallery by mutableStateOf(false)
+
+    private fun openProject(dir: File, play: Boolean) {
+        draw = DrawView(this, dir)
+        if (play) draw.play()
+        project = dir
+    }
+
+    private fun closeProject() {
+        draw.close()
+        project = null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        draw = DrawView(this)
+        Projects.migrate(filesDir)
         setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFBCAFFF), onPrimary = Color(0xFF091A4F),
-            surface = Color(0xFF0E1530), surfaceVariant = Color(0xFF1C2650))) { Surface { Studio() } } }
+            surface = Color(0xFF0E1530), surfaceVariant = Color(0xFF1C2650))) { Surface(Modifier.fillMaxSize()) {
+            val open = project
+            BackHandler(open != null || gallery) { if (open != null) closeProject() else gallery = false }
+            when {
+                open != null -> key(open) { Studio() }
+                gallery -> Gallery(filesDir, { gallery = false }, ::openProject)
+                else -> Home { gallery = true }
+            }
+        } } }
     }
 
     override fun onStart() {
         super.onStart()
-        draw.start()
+        if (project != null) draw.start()
     }
 
     override fun onStop() {
-        draw.save()
+        if (project != null) draw.save()
         super.onStop()
     }
 
@@ -66,6 +89,9 @@ class MainActivity : ComponentActivity() {
         var showLayers by remember { mutableStateOf(false) }
         var panels by remember { mutableStateOf(true) }
         var brushes by remember { mutableStateOf(false) }
+        var tuning by remember { mutableStateOf(false) }
+        val prefs = remember { getSharedPreferences("brushes", MODE_PRIVATE) }
+        var settings by remember(brush) { mutableStateOf(loadBrush(prefs, brush)) }
         var exporting by remember { mutableStateOf(false) }
         var rescue by remember { mutableStateOf(draw.recovered) }
         var version by remember { mutableIntStateOf(0) }
@@ -92,7 +118,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                     AndroidView({ draw }, Modifier.fillMaxSize()) {
-                        it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
+                        it.settings = settings; it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
                         it.onPick = { c -> color = Color(c); tool = Tool.BRUSH }
                     }
                     if (panels) Column(Modifier.align(Alignment.BottomCenter)) {
@@ -112,9 +138,10 @@ class MainActivity : ComponentActivity() {
                             Brush.entries.forEach { b ->
                                 DropdownMenuItem({ Text(b.label) }, { brush = b; tool = Tool.BRUSH; brushes = false })
                             }
+                            DropdownMenuItem({ Text("Brush settings…") }, { brushes = false; tuning = true })
                         }
                     }
-                    Box(Modifier.size(44.dp).border(2.dp, Color.Gray, CircleShape), Alignment.Center) {
+                    Box(Modifier.size(44.dp).border(2.dp, Color.Gray, CircleShape).clickable { tuning = true }, Alignment.Center) {
                         Text("%.0f".format(size))
                     }
                     Box(Modifier.size(40.dp).background(color).border(2.dp, Color.Gray).clickable { picking = true })
@@ -123,13 +150,14 @@ class MainActivity : ComponentActivity() {
                         Icon(Icons.Filled.Layers, "Layers")
                         Text(" ${draw.layers.size}")
                     }
-                    Round(Icons.AutoMirrored.Filled.ArrowBack, "Save and close") { finish() }
+                    Round(Icons.AutoMirrored.Filled.ArrowBack, "Save and close") { closeProject() }
                 }
             }
         }
         if (picking) ColorDialog(color, { color = it }) { picking = false }
         if (exporting) ExportDialog(draw, { export.launch("drawing.png") }) { exporting = false }
         if (rescue) RescueDialog { rescue = false }
+        if (tuning) BrushDialog(brush.label, settings, { settings = it; saveBrush(prefs, brush, it) }) { tuning = false }
         if (showLayers) LayerDialog { showLayers = false; draw.changed() }
     }
 
