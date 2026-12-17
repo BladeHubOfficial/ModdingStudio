@@ -1,10 +1,10 @@
-# ModdingStudio 0.3 (Phase 3, not yet compiled or tested)
+# ModdingStudio 0.4 (Phase 4, not yet compiled or tested)
 
 ## Build from a phone
 1. Create a GitHub repository with a README and open a Codespace on it.
-2. Upload ModdingStudio-Phase3.zip into the Codespace, then run:
-   unzip -o ModdingStudio-Phase3.zip && rm ModdingStudio-Phase3.zip && git add -A && git commit -m "Phase 3" && git push
-3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase3-apk.
+2. Upload ModdingStudio-Phase4.zip into the Codespace, then run:
+   unzip -o ModdingStudio-Phase4.zip && rm ModdingStudio-Phase4.zip && git add -A && git commit -m "Phase 4" && git push
+3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase4-apk.
 4. Unzip it and install app-debug.apk.
 
 ## Build on a computer
@@ -21,5 +21,9 @@ Delete layer has no undo.
 Phase 3: timeline, keyframes, blank keys, holds, duplicate/move/delete, playback, loop, FPS, onion skin.
 Canvas is 1024 x 1024, up to 80 drawings. Timeline edits have no undo.
 
-## Next
-Phase 4: sprite sheet, XML and PNG frame export.
+Phase 4: sprite sheet + Sparrow/Adobe Animate XML (zip), named animations, columns, padding, scale, trim,
+PNG frames. AntiCrash Undo: last 5 strokes, erases, fills and clears, kept on disk.
+
+## Not built yet (from the master prompt)
+Selection/transform, more brushes, masks, filters, rulers, vector tools, tweens, camera, symbols,
+audio, GIF/MP4, project gallery, custom XML templates.

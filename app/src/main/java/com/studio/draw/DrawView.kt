@@ -10,6 +10,10 @@ import org.json.JSONObject
 import kotlin.random.Random
 import java.io.File
 import java.util.Collections
+import java.util.UUID
+import java.util.WeakHashMap
+import java.util.concurrent.Executors
+import java.io.FileOutputStream
 import kotlin.math.*
 
 private const val SIZE = 1024
@@ -45,6 +49,7 @@ class DrawView(context: Context) : View(context) {
     var onion = true
     var playing = false
     var onChange: () -> Unit = {}
+    var edits = 0
     private val Layer.bitmap get() = cels[frame]
     private val tick = object : Runnable {
         override fun run() {
@@ -57,7 +62,23 @@ class DrawView(context: Context) : View(context) {
         }
     }
 
-    fun changed() { invalidate(); onChange() }
+    fun changed() { if (!playing) { edits++; persist() }; invalidate(); onChange() }
+
+    fun addFrame() {
+        if (!room(1)) return
+        addHold()
+        if (!active.locked) key(true)
+    }
+
+    fun thumbnail(f: Int): Bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { out ->
+        val c = Canvas(out)
+        c.drawColor(Color.WHITE)
+        c.scale(96f / SIZE, 96f / SIZE)
+        layers.forEach { l ->
+            if (l.visible) c.drawBitmap(l.cels[f], 0f, 0f,
+                Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (l.opacity * 255).toInt(); blendMode = l.mode })
+        }
+    }
 
     fun show(f: Int) {
         if (drawing) return
@@ -165,13 +186,23 @@ class DrawView(context: Context) : View(context) {
     private var span = 0f
     private var angle = 0f
 
+    private val io = Executors.newSingleThreadExecutor()
+    private val ids = WeakHashMap<Bitmap, String>()
+    private val written = HashSet<String>()
+    private val changedCels = HashSet<Bitmap>()
+    private val dir = File(root, "doc")
+    private val journal = File(root, "recovery").apply { mkdirs() }
+    private val marker = File(root, "running")
+    val recovered = marker.exists()
+
     init {
-        val dir = File(root, "doc").takeIf { it.exists() } ?: File(root, "doc.old")
+        val source = dir.takeIf { File(it, "anim.json").exists() } ?: File(root, "doc.old")
         runCatching {
-            val json = JSONObject(File(dir, "anim.json").readText())
+            val json = JSONObject(File(source, "anim.json").readText())
             frames = json.getInt("frames")
             fps = json.getInt("fps")
             val list = json.getJSONArray("layers")
+            val cache = mutableMapOf<String, Bitmap>()
             for (i in 0 until list.length()) {
                 val o = list.getJSONObject(i)
                 val l = Layer(o.getString("name"))
@@ -180,40 +211,115 @@ class DrawView(context: Context) : View(context) {
                 l.opacity = o.getDouble("opacity").toFloat()
                 l.mode = BlendMode.valueOf(o.getString("mode"))
                 val index = o.getJSONArray("cels")
-                val cache = mutableMapOf<Int, Bitmap>()
                 for (f in 0 until frames) {
-                    val n = index.getInt(f)
-                    l.cels.add(cache.getOrPut(n) { load(File(dir, "${i}_$n.png")) })
+                    val v = index.get(f)
+                    val id = if (v is Int) "${i}_$v" else v as String
+                    l.cels.add(cache.getOrPut(id) {
+                        load(File(source, "$id.png")).also { ids[it] = id; if (source == dir) written.add(id) }
+                    })
                 }
                 layers.add(l)
             }
-        }.onFailure { layers.clear(); frames = 1 }
+        }.onFailure { layers.clear(); frames = 1; written.clear() }
         if (layers.isEmpty()) layers.add(Layer("Layer 1").also { it.cels.add(blankCel()) })
         current = layers.lastIndex
+        start()
     }
 
     private fun load(f: File) = blankCel().also { cel ->
         BitmapFactory.decodeFile(f.path)!!.let { Canvas(cel).drawBitmap(it, 0f, 0f, null); it.recycle() }
     }
 
-    fun save() {
-        val temp = File(root, "doc.tmp").apply { deleteRecursively(); mkdirs() }
+    private fun idOf(b: Bitmap) = ids.getOrPut(b) { UUID.randomUUID().toString() }
+
+    // Write beside the target and rename, so a crash never leaves half a file.
+    private fun atomic(f: File, write: (java.io.OutputStream) -> Unit) {
+        val temp = File(f.path + ".tmp")
+        FileOutputStream(temp).use { write(it); it.fd.sync() }
+        check(temp.renameTo(f))
+    }
+
+    private fun persist() {
+        val used = HashSet<String>()
+        val pending = mutableListOf<Pair<String, Bitmap>>()
         val list = JSONArray()
-        layers.forEachIndexed { i, l ->
-            val unique = l.cels.distinct()
-            unique.forEachIndexed { n, cel ->
-                File(temp, "${i}_$n.png").outputStream().use { cel.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            }
+        layers.forEach { l ->
             list.put(JSONObject().put("name", l.name).put("visible", l.visible).put("locked", l.locked)
                 .put("opacity", l.opacity.toDouble()).put("mode", l.mode.name)
-                .put("cels", JSONArray(l.cels.map { c -> unique.indexOfFirst { it === c } })))
+                .put("cels", JSONArray(l.cels.map { cel ->
+                    val id = idOf(cel)
+                    if (used.add(id) && (written.add(id) || cel in changedCels))
+                        pending.add(id to cel.copy(Bitmap.Config.ARGB_8888, false))
+                    id
+                })))
         }
-        File(temp, "anim.json").writeText(JSONObject().put("frames", frames).put("fps", fps).put("layers", list).toString())
-        val doc = File(root, "doc")
-        val old = File(root, "doc.old")
-        if (doc.exists()) { old.deleteRecursively(); doc.renameTo(old) }
-        temp.renameTo(doc)
-        old.deleteRecursively()
+        changedCels.clear()
+        written.retainAll(used)
+        val manifest = JSONObject().put("frames", frames).put("fps", fps).put("layers", list).toString()
+        io.execute {
+            runCatching {
+                dir.mkdirs()
+                pending.forEach { (id, b) -> atomic(File(dir, "$id.png")) { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                atomic(File(dir, "anim.json")) { it.write(manifest.toByteArray()) }
+                dir.listFiles()?.forEach { if (it.extension == "png" && it.nameWithoutExtension !in used) it.delete() }
+            }.onFailure { post { toast("Autosave failed. Check free storage.") } }
+        }
+    }
+
+    fun start() { marker.writeText("1") }
+
+    fun save() {
+        persist()
+        io.submit {}.get()
+        marker.delete()
+    }
+
+    fun history(): List<File> = journal.listFiles { f -> f.extension == "json" }?.sortedByDescending { it.name }.orEmpty()
+
+    fun preview(entry: File): Bitmap? = BitmapFactory.decodeFile(entry.path.removeSuffix("json") + "png")
+
+    private fun remove(entry: File) {
+        entry.delete()
+        File(entry.path.removeSuffix("json") + "png").delete()
+    }
+
+    private fun record(p: Patch) {
+        val name = "%015d".format(System.currentTimeMillis())
+        val info = JSONObject().put("cel", idOf(p.target)).put("x", p.x).put("y", p.y).toString()
+        val before = p.pixels
+        io.execute {
+            runCatching {
+                atomic(File(journal, "$name.png")) { before.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                atomic(File(journal, "$name.json")) { it.write(info.toByteArray()) }
+                history().drop(5).forEach { remove(it) }
+            }
+        }
+    }
+
+    fun discardHistory() { io.submit { history().forEach { remove(it) } }.get() }
+
+    fun antiCrashUndo() {
+        if (playing || drawing) return
+        io.submit {}.get()
+        val entry = history().firstOrNull() ?: return toast("Nothing to recover")
+        val done = runCatching {
+            val o = JSONObject(entry.readText())
+            val target = layers.flatMap { it.cels }.first { ids[it] == o.getString("cel") }
+            val before = preview(entry)!!
+            Canvas(target).drawBitmap(before, o.getInt("x").toFloat(), o.getInt("y").toFloat(), replace)
+            changedCels.add(target)
+        }.isSuccess
+        remove(entry)
+        undos.clear()
+        redos.clear()
+        if (!done) toast("That drawing no longer exists")
+        changed()
+    }
+
+    fun render(f: Int): Bitmap {
+        val old = frame
+        frame = f
+        return flatten().also { frame = old }
     }
 
     fun addLayer() {
@@ -274,7 +380,9 @@ class DrawView(context: Context) : View(context) {
         invalidate()
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = fit()
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        if (w != oldw) fit()
+    }
 
     private fun compositePaint() = composite.apply {
         alpha = (brushAlpha * 255).toInt()
@@ -428,6 +536,9 @@ class DrawView(context: Context) : View(context) {
         redos.clear()
         while (undos.size > 1 && undos.sumOf { it.pixels.byteCount.toLong() } > UNDO_LIMIT) undos.removeFirst()
         Canvas(active.bitmap).drawBitmap(stroke, 0f, 0f, compositePaint())
+        record(undos.last())
+        changedCels.add(undos.last().target)
+        changed()
     }
 
     private fun swap(from: ArrayDeque<Patch>, to: ArrayDeque<Patch>) {
@@ -438,7 +549,9 @@ class DrawView(context: Context) : View(context) {
         Canvas(p.target).drawBitmap(p.pixels, p.x.toFloat(), p.y.toFloat(), replace)
         p.pixels = current
         to.addLast(p)
-        invalidate()
+        changedCels.add(p.target)
+        if (from === undos) io.execute { history().firstOrNull()?.let { remove(it) } } else record(p)
+        changed()
     }
 
     fun undo() = swap(undos, redos)
@@ -449,7 +562,9 @@ class DrawView(context: Context) : View(context) {
         undos.addLast(Patch(active, active.bitmap, 0, 0, active.bitmap.copy(Bitmap.Config.ARGB_8888, false)))
         redos.clear()
         active.bitmap.eraseColor(0)
-        invalidate()
+        record(undos.last())
+        changedCels.add(active.bitmap)
+        changed()
     }
 
     private fun gesture(e: MotionEvent, apply: Boolean) {

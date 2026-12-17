@@ -1,6 +1,13 @@
 package com.studio.draw
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import android.graphics.BlendMode
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -34,7 +41,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         draw = DrawView(this)
-        setContent { MaterialTheme(colorScheme = darkColorScheme()) { Surface { Studio() } } }
+        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFBCAFFF), onPrimary = Color(0xFF091A4F),
+            surface = Color(0xFF0E1530), surfaceVariant = Color(0xFF1C2650))) { Surface { Studio() } } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        draw.start()
     }
 
     override fun onStop() {
@@ -46,11 +59,17 @@ class MainActivity : ComponentActivity() {
     private fun Studio() {
         var tool by remember { mutableStateOf(Tool.BRUSH) }
         var brush by remember { mutableStateOf(Brush.PEN) }
-        var picking by remember { mutableStateOf(false) }
-        var showLayers by remember { mutableStateOf(false) }
         var size by remember { mutableFloatStateOf(16f) }
         var alpha by remember { mutableFloatStateOf(1f) }
         var color by remember { mutableStateOf(Color.Black) }
+        var picking by remember { mutableStateOf(false) }
+        var showLayers by remember { mutableStateOf(false) }
+        var panels by remember { mutableStateOf(true) }
+        var brushes by remember { mutableStateOf(false) }
+        var exporting by remember { mutableStateOf(false) }
+        var rescue by remember { mutableStateOf(draw.recovered) }
+        var version by remember { mutableIntStateOf(0) }
+        draw.onChange = { version++ }
         val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
             if (uri != null) {
                 val ok = runCatching {
@@ -59,64 +78,136 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, if (ok) "PNG exported" else "Export failed. Try another folder.", Toast.LENGTH_SHORT).show()
             }
         }
-        var version by remember { mutableIntStateOf(0) }
-        draw.onChange = { version++ }
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                listOf(Tool.BRUSH to "Brush", Tool.ERASER to "Eraser", Tool.FILL to "Fill", Tool.PICK to "Pick").forEach { (t, name) ->
-                    FilterChip(tool == t, { tool = t }, { Text(name) })
+        version.let { _ ->
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Row(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceBetween) {
+                    Round(Icons.AutoMirrored.Filled.Undo, "Undo") { draw.undo() }
+                    Round(Icons.AutoMirrored.Filled.Redo, "Redo") { draw.redo() }
+                    Round(Icons.Filled.FormatColorFill, "Fill", tool == Tool.FILL) { tool = Tool.FILL }
+                    Round(Icons.Filled.Colorize, "Eyedropper", tool == Tool.PICK) { tool = Tool.PICK }
+                    Round(Icons.Filled.FitScreen, "Fit canvas") { draw.fit() }
+                    Round(Icons.Filled.Delete, "Clear drawing") { draw.clear() }
+                    Round(Icons.Filled.FileDownload, "Export") { exporting = true }
+                    Round(Icons.Filled.Shield, "AntiCrash Undo") { rescue = true }
                 }
-                TextButton({ showLayers = true }) { Text("Layers") }
-                TextButton({ draw.undo() }) { Text("Undo") }
-                TextButton({ draw.redo() }) { Text("Redo") }
-                TextButton({ draw.fit() }) { Text("Fit") }
-                TextButton({ draw.clear() }) { Text("Clear") }
-                TextButton({ export.launch("drawing.png") }) { Text("Export") }
-            }
-            AndroidView({ draw }, Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-                it.tool = tool; it.brush = brush; it.onPick = { c -> color = Color(c); tool = Tool.BRUSH }; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
-            }
-            Timeline(version)
-            LabeledSlider("Size", size, 1f..200f) { size = it }
-            LabeledSlider("Opacity", alpha, 0.05f..1f) { alpha = it }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(36.dp).background(color, CircleShape).border(2.dp, Color.Gray, CircleShape).clickable { picking = true })
-                Brush.entries.forEach { b ->
-                    FilterChip(brush == b, { brush = b; tool = Tool.BRUSH }, { Text(b.label) }, Modifier.padding(start = 6.dp))
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                    AndroidView({ draw }, Modifier.fillMaxSize()) {
+                        it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
+                        it.onPick = { c -> color = Color(c); tool = Tool.BRUSH }
+                    }
+                    if (panels) Column(Modifier.align(Alignment.BottomCenter)) {
+                        Stepper("%.0f".format(size), size, 1f..200f, 1f) { size = it }
+                        Stepper("%.0f".format(alpha * 100), alpha, 0.05f..1f, 0.01f) { alpha = it }
+                    }
+                }
+                if (panels) Frames(draw.frame, draw.frames, draw.edits, draw.playing)
+                Row(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    val erasing = tool == Tool.ERASER
+                    Round(if (erasing) Icons.Filled.AutoFixNormal else Icons.Filled.SwapHoriz, "Switch brush and eraser", erasing) {
+                        tool = if (erasing) Tool.BRUSH else Tool.ERASER
+                    }
+                    Box {
+                        Round(Icons.Filled.Brush, "Brushes", tool == Tool.BRUSH) { brushes = true }
+                        DropdownMenu(brushes, { brushes = false }) {
+                            Brush.entries.forEach { b ->
+                                DropdownMenuItem({ Text(b.label) }, { brush = b; tool = Tool.BRUSH; brushes = false })
+                            }
+                        }
+                    }
+                    Box(Modifier.size(44.dp).border(2.dp, Color.Gray, CircleShape), Alignment.Center) {
+                        Text("%.0f".format(size))
+                    }
+                    Box(Modifier.size(40.dp).background(color).border(2.dp, Color.Gray).clickable { picking = true })
+                    Round(if (panels) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward, "Show or hide panels") { panels = !panels }
+                    TextButton({ showLayers = true }) {
+                        Icon(Icons.Filled.Layers, "Layers")
+                        Text(" ${draw.layers.size}")
+                    }
+                    Round(Icons.AutoMirrored.Filled.ArrowBack, "Save and close") { finish() }
                 }
             }
         }
         if (picking) ColorDialog(color, { color = it }) { picking = false }
-        if (showLayers) LayerDialog { showLayers = false; version++ }
+        if (exporting) ExportDialog(draw, { export.launch("drawing.png") }) { exporting = false }
+        if (rescue) RescueDialog { rescue = false }
+        if (showLayers) LayerDialog { showLayers = false; draw.changed() }
     }
 
     @Composable
-    private fun Timeline(version: Int) {
-        val play = if (draw.playing) "Stop" else "Play"
-        val loop = if (draw.loop) "Loop on" else "Loop off"
-        val onion = if (draw.onion) "Onion on" else "Onion off"
-        val rate = "${draw.fps} fps +"
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            TextButton({ draw.play() }) { Text(play) }
-            TextButton({ draw.loop = !draw.loop; draw.changed() }) { Text(loop) }
-            TextButton({ draw.onion = !draw.onion; draw.changed() }) { Text(onion) }
-            TextButton({ draw.fps = (draw.fps - 1).coerceAtLeast(1); draw.changed() }) { Text("−") }
-            TextButton({ draw.fps = (draw.fps + 1).coerceAtMost(30); draw.changed() }) { Text(rate) }
+    private fun RescueDialog(close: () -> Unit) {
+        var rev by remember { mutableIntStateOf(0) }
+        val items = remember(rev) { draw.history().mapNotNull { draw.preview(it)?.asImageBitmap() } }
+        AlertDialog(onDismissRequest = close,
+            title = { Text("AntiCrash Undo") },
+            text = {
+                Column {
+                    if (draw.recovered) Text("The last session didn't close normally. Your latest saved work was restored.")
+                    Text(if (items.isEmpty()) "No recovery steps yet." else "Newest first. Each picture is how that area looked before the action.")
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        items.forEach { Image(it, "Recovery step", Modifier.padding(4.dp).size(56.dp).background(Color.White)) }
+                    }
+                    TextButton({ draw.discardHistory(); rev++ }) { Text("Discard history") }
+                }
+            },
+            confirmButton = { TextButton({ draw.antiCrashUndo(); rev++ }) { Text("Undo latest") } },
+            dismissButton = { TextButton(close) { Text("Close") } })
+    }
+
+    @Composable
+    private fun Round(icon: ImageVector, label: String, on: Boolean = false, click: () -> Unit) {
+        val colors = MaterialTheme.colorScheme
+        IconButton(click, Modifier.size(44.dp).background(if (on) colors.primary else colors.surfaceVariant, CircleShape)) {
+            Icon(icon, label, tint = if (on) colors.onPrimary else colors.onSurface)
         }
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            repeat(draw.frames) { f ->
-                val label = "${f + 1}" + if (draw.isKey(f)) " ●" else ""
-                FilterChip(f == draw.frame, { draw.show(f) }, { Text(label) }, Modifier.padding(horizontal = 2.dp))
+    }
+
+    @Composable
+    private fun Stepper(text: String, value: Float, range: ClosedFloatingPointRange<Float>, step: Float, set: (Float) -> Unit) {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(text, Modifier.width(36.dp), color = Color.White)
+            Round(Icons.Filled.Remove, "Decrease") { set((value - step).coerceIn(range)) }
+            Slider(value, set, Modifier.weight(1f).padding(horizontal = 8.dp), valueRange = range)
+            Round(Icons.Filled.Add, "Increase") { set((value + step).coerceIn(range)) }
+        }
+    }
+
+    @Composable
+    private fun Frames(frame: Int, frames: Int, edits: Int, playing: Boolean) {
+        var menu by remember { mutableStateOf(false) }
+        Column(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp)) {
+            Text("${frame + 1}/$frames", style = MaterialTheme.typography.labelSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LazyRow(Modifier.weight(1f)) {
+                    items(frames) { f ->
+                        val thumb = remember(f, edits) { draw.thumbnail(f).asImageBitmap() }
+                        val edge = if (f == frame) MaterialTheme.colorScheme.primary else Color.Transparent
+                        Image(thumb, "Frame ${f + 1}", Modifier.padding(2.dp).size(52.dp).border(3.dp, edge).clickable { draw.show(f) })
+                    }
+                }
+                Round(Icons.Filled.Add, "New frame") { if (!playing) draw.addFrame() }
+                Round(if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow, "Play or stop") { draw.play() }
+                Box {
+                    Round(Icons.Filled.MoreVert, "Frame options") { menu = true }
+                    DropdownMenu(menu && !playing, { menu = false }) {
+                        val options = listOf<Pair<String, () -> Unit>>(
+                            "Hold frame" to { draw.addHold() },
+                            "Keyframe" to { draw.key(false) },
+                            "Blank keyframe" to { draw.key(true) },
+                            "Duplicate" to { draw.duplicateFrame() },
+                            "Move left" to { draw.moveFrame(-1) },
+                            "Move right" to { draw.moveFrame(1) },
+                            "Delete frame" to { draw.deleteFrame() },
+                            (if (draw.loop) "Loop: on" else "Loop: off") to { draw.loop = !draw.loop },
+                            (if (draw.onion) "Onion skin: on" else "Onion skin: off") to { draw.onion = !draw.onion },
+                            "Faster (${draw.fps} fps)" to { draw.fps = (draw.fps + 1).coerceAtMost(30) },
+                            "Slower (${draw.fps} fps)" to { draw.fps = (draw.fps - 1).coerceAtLeast(1) },
+                        )
+                        options.forEach { (name, run) ->
+                            DropdownMenuItem({ Text(name) }, { menu = false; run(); draw.changed() })
+                        }
+                    }
+                }
             }
-        }
-        if (!draw.playing) Row(Modifier.horizontalScroll(rememberScrollState())) {
-            TextButton({ draw.addHold() }) { Text("+Hold") }
-            TextButton({ draw.key(false) }) { Text("Keyframe") }
-            TextButton({ draw.key(true) }) { Text("Blank key") }
-            TextButton({ draw.duplicateFrame() }) { Text("Duplicate") }
-            TextButton({ draw.moveFrame(-1) }) { Text("Move left") }
-            TextButton({ draw.moveFrame(1) }) { Text("Move right") }
-            TextButton({ draw.deleteFrame() }) { Text("Delete frame") }
         }
     }
 
