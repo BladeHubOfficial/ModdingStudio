@@ -13,6 +13,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color as UiColor
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import java.io.OutputStream
@@ -36,21 +43,25 @@ private fun cut(source: Bitmap, scale: Float, trim: Boolean): Cut {
     else Cut(Bitmap.createBitmap(b, l, t, r - l + 1, u - t + 1), l, t)
 }
 
-// "idle:1-4, singLEFT:5-8" becomes (frame name, frame index) pairs.
-private fun names(text: String, frames: Int): List<Pair<String, Int>> = text.split(",").flatMap { part ->
+private class Frame(val anim: String, val name: String, val source: Int)
+
+// "idle:1-4, singLEFT:5-8" becomes one Frame per listed frame.
+private fun names(text: String, frames: Int): List<Frame> = text.split(",").flatMap { part ->
     val m = requireNotNull(Regex("\\s*([A-Za-z0-9 _-]+?)\\s*(?::\\s*(\\d+)\\s*-\\s*(\\d+))?\\s*").matchEntire(part)) { "Check the animation names" }
     val (name, a, b) = m.destructured
     val range = if (a.isEmpty()) 1..frames else a.toInt()..b.toInt()
     require(range.first >= 1 && range.last <= frames && !range.isEmpty()) { "Frame range is outside 1-$frames" }
-    range.mapIndexed { n, f -> name + "%04d".format(n) to f - 1 }
+    range.mapIndexed { n, f -> Frame(name, name + "%04d".format(n), f - 1) }
 }
 
-private fun writeAtlas(out: OutputStream, draw: DrawView, file: String, text: String, columns: Int,
-                       pad: Int, scale: Float, trim: Boolean, pngs: Boolean): String {
+private class Atlas(val sheet: Bitmap, val xml: String, val cells: List<Rect>, val frames: List<Frame>)
+
+private fun layout(draw: DrawView, cuts: List<Cut>, file: String, text: String, columns: Int,
+                   pad: Int, scale: Float, format: Int): Atlas {
     val list = names(text, draw.frames)
     val unique = mutableListOf<Cut>()
-    val byFrame = list.map { it.second }.distinct().associateWith { f ->
-        val c = cut(draw.render(f), scale, trim)
+    val slot = list.map { it.source }.distinct().associateWith { f ->
+        val c = cuts[f]
         unique.indexOfFirst { it.dx == c.dx && it.dy == c.dy && it.image.sameAs(c.image) }
             .takeIf { it >= 0 } ?: unique.size.also { unique.add(c) }
     }
@@ -66,25 +77,49 @@ private fun writeAtlas(out: OutputStream, draw: DrawView, file: String, text: St
     val canvas = Canvas(sheet)
     fun x(i: Int) = pad + i % cols * cellW
     fun y(i: Int) = pad + i / cols * cellH
-    unique.forEachIndexed { i, c -> canvas.drawBitmap(c.image, x(i).toFloat(), y(i).toFloat(), null) }
-    val full = (1024 * scale).toInt()
-    val xml = StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<TextureAtlas imagePath=\"$file.png\">\n")
-    list.forEach { (name, f) ->
-        val i = byFrame.getValue(f)
-        val c = unique[i]
-        xml.append("  <SubTexture name=\"$name\" x=\"${x(i)}\" y=\"${y(i)}\" width=\"${c.image.width}\" height=\"${c.image.height}\"" +
-            " frameX=\"${-c.dx}\" frameY=\"${-c.dy}\" frameWidth=\"$full\" frameHeight=\"$full\"/>\n")
+    val cells = unique.mapIndexed { i, c ->
+        canvas.drawBitmap(c.image, x(i).toFloat(), y(i).toFloat(), null)
+        Rect(x(i), y(i), x(i) + c.image.width, y(i) + c.image.height)
     }
-    xml.append("</TextureAtlas>\n")
+    val full = (1024 * scale).toInt()
+    val xml = StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
+    if (format == 0) {
+        xml.append("<TextureAtlas imagePath=\"$file.png\">\n")
+        list.forEach { f ->
+            val i = slot.getValue(f.source)
+            val c = unique[i]
+            xml.append("  <SubTexture name=\"${f.name}\" x=\"${x(i)}\" y=\"${y(i)}\" width=\"${c.image.width}\" height=\"${c.image.height}\"" +
+                " frameX=\"${-c.dx}\" frameY=\"${-c.dy}\" frameWidth=\"$full\" frameHeight=\"$full\"/>\n")
+        }
+        xml.append("</TextureAtlas>\n")
+    } else {
+        xml.append("<atlas image=\"$file.png\" width=\"$width\" height=\"$height\" fps=\"${draw.fps}\">\n")
+        list.forEachIndexed { n, f ->
+            val i = slot.getValue(f.source)
+            val c = unique[i]
+            xml.append("  <sprite name=\"${f.name}\" index=\"$n\" x=\"${x(i)}\" y=\"${y(i)}\" w=\"${c.image.width}\" h=\"${c.image.height}\"" +
+                " offsetX=\"${c.dx}\" offsetY=\"${c.dy}\" originalWidth=\"$full\" originalHeight=\"$full\" duration=\"${1000 / draw.fps}\"/>\n")
+        }
+        list.map { it.anim }.distinct().forEach { anim ->
+            xml.append("  <animation name=\"$anim\" fps=\"${draw.fps}\">\n")
+            list.filter { it.anim == anim }.forEach { xml.append("    <frame ref=\"${it.name}\"/>\n") }
+            xml.append("  </animation>\n")
+        }
+        xml.append("</atlas>\n")
+    }
+    return Atlas(sheet, xml.toString(), cells, list)
+}
+
+private fun writeAtlas(out: OutputStream, draw: DrawView, atlas: Atlas, file: String, pngs: Boolean): String {
     ZipOutputStream(out).use { zip ->
         fun entry(name: String, write: () -> Unit) { zip.putNextEntry(ZipEntry(name)); write(); zip.closeEntry() }
-        entry("$file.png") { sheet.compress(Bitmap.CompressFormat.PNG, 100, zip) }
-        entry("$file.xml") { zip.write(xml.toString().toByteArray()) }
-        if (pngs) list.forEach { (name, f) ->
-            entry("frames/$name.png") { draw.render(f).compress(Bitmap.CompressFormat.PNG, 100, zip) }
+        entry("$file.png") { atlas.sheet.compress(Bitmap.CompressFormat.PNG, 100, zip) }
+        entry("$file.xml") { zip.write(atlas.xml.toByteArray()) }
+        if (pngs) atlas.frames.forEach { f ->
+            entry("frames/${f.name}.png") { draw.render(f.source).compress(Bitmap.CompressFormat.PNG, 100, zip) }
         }
     }
-    return "Exported $width x $height sheet, ${list.size} frames"
+    return "Exported ${atlas.sheet.width} x ${atlas.sheet.height} sheet, ${atlas.frames.size} frames"
 }
 
 private fun lzw(data: ByteArray, out: OutputStream) {
@@ -208,14 +243,27 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
     var scale by remember { mutableFloatStateOf(0.5f) }
     var trim by remember { mutableStateOf(true) }
     var pngs by remember { mutableStateOf(false) }
+    var format by remember { mutableIntStateOf(0) }
     val safe = file.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.ifEmpty { "sprite" }
+    val cuts = remember(scale, trim) {
+        try { (0 until draw.frames).map { cut(draw.render(it), scale, trim) } } catch (e: OutOfMemoryError) { null }
+    }
+    val atlas = remember(cuts, anims, columns, padding, scale, format, safe) {
+        runCatching { layout(draw, cuts ?: error("Not enough memory. Lower the scale."), safe, anims,
+            columns.toIntOrNull() ?: 0, (padding.toIntOrNull() ?: 0).coerceIn(0, 64), scale, format) }
+    }
+    val preview = remember(atlas) {
+        atlas.getOrNull()?.let { a ->
+            a.sheet.copy(Bitmap.Config.ARGB_8888, true).also { copy ->
+                val line = Paint().apply { style = Paint.Style.STROKE; color = android.graphics.Color.RED; strokeWidth = 1f }
+                a.cells.forEach { Canvas(copy).drawRect(it, line) }
+            }.asImageBitmap()
+        }
+    }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) {
             val message = try {
-                context.contentResolver.openOutputStream(uri)!!.use {
-                    writeAtlas(it, draw, safe, anims, columns.toIntOrNull() ?: 0,
-                        (padding.toIntOrNull() ?: 0).coerceIn(0, 64), scale, trim, pngs)
-                }
+                context.contentResolver.openOutputStream(uri)!!.use { writeAtlas(it, draw, atlas.getOrThrow(), safe, pngs) }
             } catch (e: Exception) { "Export failed: ${e.message}" }
               catch (e: OutOfMemoryError) { "Not enough memory. Lower the scale." }
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
@@ -247,10 +295,20 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
     val gif = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/gif")) { animation(it, false) }
     val mp4 = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { animation(it, true) }
     AlertDialog(onDismissRequest = close, title = { Text("Export") },
-        confirmButton = { TextButton({ save.launch("$safe.zip") }) { Text("Sprite sheet + XML") } },
+        confirmButton = { TextButton({ save.launch("$safe.zip") }, enabled = atlas.isSuccess) { Text("Sprite sheet + XML") } },
         dismissButton = { TextButton(png) { Text("This frame as PNG") } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                val ready = atlas.getOrNull()
+                if (preview != null && ready != null) {
+                    Image(preview, "Sprite sheet preview", Modifier.fillMaxWidth().height(180.dp).background(UiColor.LightGray),
+                        contentScale = ContentScale.Fit)
+                    Text("${ready.sheet.width} x ${ready.sheet.height} px, ${ready.cells.size} drawings, ${ready.frames.size} frames")
+                } else Text(atlas.exceptionOrNull()?.message ?: "No preview")
+                Row {
+                    FilterChip(format == 0, { format = 0 }, { Text("Sparrow / Starling XML") }, Modifier.padding(end = 4.dp))
+                    FilterChip(format == 1, { format = 1 }, { Text("Generic XML") })
+                }
                 OutlinedTextField(file, { file = it }, label = { Text("File name") })
                 OutlinedTextField(anims, { anims = it }, label = { Text("Animations, e.g. idle:1-4, singUP:5-8") })
                 OutlinedTextField(columns, { columns = it }, label = { Text("Columns (0 = auto, 1 = vertical)") })

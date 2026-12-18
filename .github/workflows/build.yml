@@ -11,4 +11,4 @@ jobs:
         with: { gradle-version: "8.10.2" }
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v6
-        with: { name: ModdingStudio-Phase10-apk, path: app/build/outputs/apk/debug/app-debug.apk }
+        with: { name: ModdingStudio-Phase11-apk, path: app/build/outputs/apk/debug/app-debug.apk }

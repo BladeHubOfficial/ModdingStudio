@@ -43,6 +43,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var draw: DrawView
     private var project by mutableStateOf<File?>(null)
     private var gallery by mutableStateOf(false)
+    private var light by mutableStateOf(false)
+
+    private fun setLight(v: Boolean) {
+        light = v
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("light", v).apply()
+    }
 
     private fun openProject(dir: File, play: Boolean) {
         draw = DrawView(this, dir)
@@ -58,14 +64,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Projects.migrate(filesDir)
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFBCAFFF), onPrimary = Color(0xFF091A4F),
+        light = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("light", false)
+        setContent { MaterialTheme(colorScheme = if (light)
+            lightColorScheme(primary = Color(0xFF3F6DB5), onPrimary = Color.White, surface = Color(0xFFF1F1F1),
+                surfaceVariant = Color(0xFFD6D6D6), onSurface = Color(0xFF1A1A1A), background = Color(0xFFF1F1F1))
+        else darkColorScheme(primary = Color(0xFFBCAFFF), onPrimary = Color(0xFF091A4F),
             surface = Color(0xFF0E1530), surfaceVariant = Color(0xFF1C2650))) { Surface(Modifier.fillMaxSize()) {
             val open = project
             BackHandler(open != null || gallery) { if (open != null) closeProject() else gallery = false }
             when {
                 open != null -> key(open) { Studio() }
                 gallery -> Gallery(filesDir, { gallery = false }, ::openProject)
-                else -> Home { gallery = true }
+                else -> Home(light, { setLight(!light) }) { gallery = true }
             }
         } } }
     }
@@ -167,6 +177,9 @@ class MainActivity : ComponentActivity() {
                                 "Import image…" to { importer.launch("image/*") },
                                 (if (grid) "Grid: on" else "Grid: off") to { grid = !grid },
                                 "Flip canvas view" to { draw.flipView() },
+                                (if (light) "Theme: light" else "Theme: dark") to { setLight(!light) },
+                                "Blur layer (small)" to { draw.blur(4) },
+                                "Blur layer (large)" to { draw.blur(14) },
                                 "Brightness +" to { draw.filter(brightness(30f)) },
                                 "Brightness −" to { draw.filter(brightness(-30f)) },
                                 "Contrast +" to { draw.filter(contrast(1.25f)) },
@@ -187,7 +200,8 @@ class MainActivity : ComponentActivity() {
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                     AndroidView({ draw }, Modifier.fillMaxSize()) {
-                        it.settings = settings; it.mirror = mirror; it.grid = grid; if (tool != Tool.BOX && tool != Tool.LASSO) it.place(); it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
+                        it.settings = settings; it.mirror = mirror; it.grid = grid;
+                        it.backdrop = if (light) android.graphics.Color.rgb(192, 192, 192) else android.graphics.Color.rgb(38, 40, 46); if (tool != Tool.BOX && tool != Tool.LASSO) it.place(); it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
                         it.onPick = { c -> color = Color(c); tool = Tool.BRUSH }
                     }
                     if (panels) Column(Modifier.align(Alignment.BottomCenter)) {
@@ -307,7 +321,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Stepper(text: String, value: Float, range: ClosedFloatingPointRange<Float>, step: Float, set: (Float) -> Unit) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, Modifier.width(36.dp), color = Color.White)
+            Text(text, Modifier.width(36.dp))
             Round(Icons.Filled.Remove, "Decrease") { set((value - step).coerceIn(range)) }
             Slider(value, set, Modifier.weight(1f).padding(horizontal = 8.dp), valueRange = range)
             Round(Icons.Filled.Add, "Increase") { set((value + step).coerceIn(range)) }
@@ -318,6 +332,12 @@ class MainActivity : ComponentActivity() {
     private fun Frames(frame: Int, frames: Int, edits: Int, playing: Boolean) {
         var menu by remember { mutableStateOf(false) }
         var tweening by remember { mutableStateOf(false) }
+        val audio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                runCatching { contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                draw.setAudio(uri)
+            }
+        }
         if (tweening) TweenDialog(draw) { tweening = false }
         Column(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp)) {
             Text("${frame + 1}/$frames", style = MaterialTheme.typography.labelSmall)
@@ -336,6 +356,8 @@ class MainActivity : ComponentActivity() {
                     DropdownMenu(menu && !playing, { menu = false }) {
                         val options = listOf<Pair<String, () -> Unit>>(
                             "Motion tween…" to { tweening = true },
+                            "Import audio…" to { audio.launch(arrayOf("audio/*")) },
+                            (if (draw.hasAudio) "Remove audio" else "No audio loaded") to { draw.setAudio(null) },
                             "Hold frame" to { draw.addHold() },
                             "Keyframe" to { draw.key(false) },
                             "Blank keyframe" to { draw.key(true) },

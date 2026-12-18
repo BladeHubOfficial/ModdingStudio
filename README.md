@@ -1,10 +1,10 @@
-# ModdingStudio 0.10 (Phase 10, not yet compiled or tested)
+# ModdingStudio 0.11 (Phase 11, not yet compiled or tested)
 
 ## Build from a phone
 1. Create a GitHub repository with a README and open a Codespace on it.
-2. Upload ModdingStudio-Phase10.zip into the Codespace, then run:
-   unzip -o ModdingStudio-Phase10.zip && rm ModdingStudio-Phase10.zip && git add -A && git commit -m "Phase 10" && git push
-3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase10-apk.
+2. Upload ModdingStudio-Phase11.zip into the Codespace, then run:
+   unzip -o ModdingStudio-Phase11.zip && rm ModdingStudio-Phase11.zip && git add -A && git commit -m "Phase 11" && git push
+3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase11-apk.
 4. Unzip it and install app-debug.apk.
 
 ## Build on a computer
@@ -42,6 +42,9 @@ all 17 blend modes, gradient tool, text tool, import image, grid, flip canvas vi
 Phase 10: animated GIF and MP4 export (uses the Scale setting, white background in MP4), motion tween
 (move, rotate, scale, fade, easing), onion skin opacity and range.
 
+Phase 11: live sprite sheet preview with frame boxes, Sparrow and generic XML, light theme, blur filters,
+audio playback with the timeline.
+
 ## Not built yet
-Rulers, polygon and curve tools, layer masks and folders, color-range selection, blur and style filters, liquify,
-canvas size and resolution, vector layers, camera, symbols, audio, shape tweens, custom XML templates.
+Rulers, polygon and curve tools, layer masks and folders, canvas size and resolution, vector layers,
+camera, symbols, shape tweens.

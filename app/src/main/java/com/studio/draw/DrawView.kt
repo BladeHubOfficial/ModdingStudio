@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.*
 import android.view.MotionEvent
 import android.view.View
+import android.media.MediaPlayer
+import android.net.Uri
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,6 +71,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
                 frame = (frame + 1) % frames
                 postDelayed(this, 1000L / fps)
             }
+            if (!playing) player?.pause() else if (frame == 0) player?.seekTo(0)
             changed()
         }
     }
@@ -103,6 +106,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
         place()
         playing = !playing
         removeCallbacks(tick)
+        if (playing) { player?.seekTo((frame * 1000L / fps).toInt()); player?.start() } else player?.pause()
         if (playing) {
             if (frame == frames - 1) frame = 0
             postDelayed(tick, 1000L / fps)
@@ -181,6 +185,10 @@ class DrawView(context: Context, private val root: File) : View(context) {
     var settings = BrushSettings()
     var mirror = false
     var grid = false
+    var backdrop = Color.rgb(38, 40, 46)
+        set(v) { field = v; invalidate() }
+    private var player: MediaPlayer? = null
+    val hasAudio get() = player != null
     var onionAlpha = 70
     var onionRange = 1
     private val gridPaint = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 0f; color = Color.argb(110, 128, 128, 128) }
@@ -270,6 +278,16 @@ class DrawView(context: Context, private val root: File) : View(context) {
         if (layers.isEmpty()) layers.add(Layer("Layer 1").also { it.cels.add(blankCel()) })
         current = layers.lastIndex
         start()
+        File(root, "audio.txt").takeIf { it.exists() }?.let { setAudio(Uri.parse(it.readText())) }
+    }
+
+    fun setAudio(uri: Uri?) {
+        player?.release()
+        player = null
+        val note = File(root, "audio.txt")
+        if (uri == null) { note.delete(); return }
+        player = runCatching { MediaPlayer().apply { setDataSource(context, uri); prepare() } }.getOrNull()
+        if (player == null) toast("Couldn't open that audio") else note.writeText(uri.toString())
     }
 
     private fun load(f: File) = blankCel().also { cel ->
@@ -322,6 +340,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
             Bitmap.createScaledBitmap(full, 256, 256, true).compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         root.setLastModified(System.currentTimeMillis())
+        player?.release()
         io.shutdown()
     }
 
@@ -465,7 +484,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(Color.rgb(38, 40, 46))
+        canvas.drawColor(backdrop)
         canvas.save()
         canvas.concat(view)
         canvas.clipRect(0, 0, SIZE, SIZE)
@@ -769,7 +788,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
         changed()
     }
 
-    fun filter(matrix: ColorMatrix) {
+    private fun editLayer(paint: (Bitmap, Canvas) -> Unit) {
         place()
         if (drawing || playing || !writable()) return
         val before = active.bitmap.copy(Bitmap.Config.ARGB_8888, false)
@@ -777,10 +796,53 @@ class DrawView(context: Context, private val root: File) : View(context) {
         redos.clear()
         while (undos.size > 1 && undos.sumOf { it.pixels.byteCount.toLong() } > UNDO_LIMIT) undos.removeFirst()
         active.bitmap.eraseColor(0)
-        Canvas(active.bitmap).drawBitmap(before, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
+        paint(before, Canvas(active.bitmap))
         record(undos.last())
         changedCels.add(active.bitmap)
         changed()
+    }
+
+    fun filter(matrix: ColorMatrix) = editLayer { b, c ->
+        c.drawBitmap(b, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
+    }
+
+    fun blur(radius: Int) = editLayer { b, c ->
+        val n = SIZE
+        val px = IntArray(n * n)
+        b.getPixels(px, 0, n, 0, 0, n, n)
+        val ch = Array(4) { FloatArray(n * n) }
+        for (i in px.indices) {
+            val a = px[i] ushr 24
+            ch[0][i] = a.toFloat()
+            ch[1][i] = (px[i] shr 16 and 255) * a / 255f
+            ch[2][i] = (px[i] shr 8 and 255) * a / 255f
+            ch[3][i] = (px[i] and 255) * a / 255f
+        }
+        ch.forEach { plane -> repeat(2) { boxBlur(plane, n, radius, true); boxBlur(plane, n, radius, false) } }
+        for (i in px.indices) {
+            val a = ch[0][i]
+            val k = if (a > 0.5f) 255f / a else 0f
+            px[i] = (a.toInt().coerceIn(0, 255) shl 24) or ((ch[1][i] * k).toInt().coerceIn(0, 255) shl 16) or
+                ((ch[2][i] * k).toInt().coerceIn(0, 255) shl 8) or (ch[3][i] * k).toInt().coerceIn(0, 255)
+        }
+        val out = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        out.setPixels(px, 0, n, 0, 0, n, n)
+        c.drawBitmap(out, 0f, 0f, null)
+    }
+
+    private fun boxBlur(a: FloatArray, n: Int, r: Int, horizontal: Boolean) {
+        val tmp = FloatArray(n)
+        val stride = if (horizontal) 1 else n
+        for (line in 0 until n) {
+            val start = if (horizontal) line * n else line
+            var sum = 0f
+            for (k in -r..r) sum += a[start + k.coerceIn(0, n - 1) * stride]
+            for (i in 0 until n) {
+                tmp[i] = sum / (2 * r + 1)
+                sum += a[start + (i + r + 1).coerceAtMost(n - 1) * stride] - a[start + (i - r).coerceAtLeast(0) * stride]
+            }
+            for (i in 0 until n) a[start + i * stride] = tmp[i]
+        }
     }
 
     private fun stamp(kind: Brush, px: Float, py: Float, r: Float, c: Int, level: Int, set: BrushSettings) {
