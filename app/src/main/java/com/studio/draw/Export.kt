@@ -20,7 +20,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as UiColor
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import java.io.OutputStream
 import java.util.zip.ZipEntry
