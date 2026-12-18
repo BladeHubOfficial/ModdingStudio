@@ -20,12 +20,14 @@ private const val SIZE = 1024
 private const val MAX_CELS = 80
 private const val UNDO_LIMIT = 160L * 1024 * 1024
 
-enum class Tool { BRUSH, ERASER, FILL, PICK }
-enum class Brush(val label: String) { PEN("Pen"), DIP("Dip pen"), PENCIL("Pencil"), MARKER("Marker"), AIR("Airbrush"), WATERCOLOR("Watercolor") }
+enum class Tool { BRUSH, ERASER, FILL, PICK, LINE, RECT, OVAL, BOX, LASSO, GRADIENT }
+enum class Brush(val label: String) { PEN("Pen"), DIP("Dip pen"), PENCIL("Pencil"), MARKER("Marker"), FELT("Felt-tip pen"), CRAYON("Crayon"), CHALK("Chalk"), AIR("Airbrush"), WATERCOLOR("Watercolor") }
 
 private fun blankCel() = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
 
-class Layer(val name: String) {
+class Layer(var name: String) {
+    var alphaLock = false
+    var clip = false
     // One entry per frame. A held frame repeats the same bitmap.
     val cels = mutableListOf<Bitmap>()
     var visible = true
@@ -35,8 +37,12 @@ class Layer(val name: String) {
 }
 
 data class BrushSettings(
-    val startSize: Float = 1f, val startLength: Float = 0f, val endSize: Float = 1f, val endLength: Float = 0f,
-    val minSize: Float = 0.1f, val spacing: Float = 0.12f, val hardness: Float = 0.3f, val stabilizer: Float = 0f,
+    val startSize: Float = 1f, val endSize: Float = 1f, val startOpacity: Float = 1f, val endOpacity: Float = 1f,
+    val startLength: Float = 0f, val endLength: Float = 0f,
+    val roundness: Float = 1f, val angle: Float = 0f,
+    val sizeJitter: Float = 0f, val opacityJitter: Float = 0f, val scatter: Float = 0f,
+    val pressureSize: Float = 1f, val pressureOpacity: Float = 0f, val minSize: Float = 0.1f,
+    val spacing: Float = 0.12f, val hardness: Float = 0.3f, val stabilizer: Float = 0f,
 )
 
 class DrawView(context: Context, private val root: File) : View(context) {
@@ -70,6 +76,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     fun changed() { if (!playing) { edits++; persist() }; invalidate(); onChange() }
 
     fun addFrame() {
+        place()
         if (!room(1)) return
         addHold()
         if (!active.locked) key(true)
@@ -86,12 +93,14 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     fun show(f: Int) {
+        place()
         if (drawing) return
         frame = f.coerceIn(0, frames - 1)
         changed()
     }
 
     fun play() {
+        place()
         playing = !playing
         removeCallbacks(tick)
         if (playing) {
@@ -112,12 +121,14 @@ class DrawView(context: Context, private val root: File) : View(context) {
     private fun copyOf(b: Bitmap) = b.copy(Bitmap.Config.ARGB_8888, true)
 
     fun addHold() {
+        place()
         layers.forEach { it.cels.add(frame + 1, it.cels[frame]) }
         frames++
         show(frame + 1)
     }
 
     fun duplicateFrame() {
+        place()
         if (!room(layers.size)) return
         layers.forEach { it.cels.add(frame + 1, copyOf(it.cels[frame])) }
         frames++
@@ -125,6 +136,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     fun deleteFrame() {
+        place()
         if (frames == 1) return toast("An animation needs one frame")
         layers.forEach { it.cels.removeAt(frame) }
         frames--
@@ -132,6 +144,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     fun key(blank: Boolean) {
+        place()
         if (active.locked) return toast("Layer is locked")
         if (!room(1)) return
         val old = active.cels[frame]
@@ -142,6 +155,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     fun moveFrame(by: Int) {
+        place()
         val to = frame + by
         if (to !in 0 until frames) return
         layers.forEach { Collections.swap(it.cels, frame, to) }
@@ -165,6 +179,27 @@ class DrawView(context: Context, private val root: File) : View(context) {
     var color = Color.BLACK
 
     var settings = BrushSettings()
+    var mirror = false
+    var grid = false
+    var onionAlpha = 70
+    var onionRange = 1
+    private val gridPaint = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 0f; color = Color.argb(110, 128, 128, 128) }
+    private val clipPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+    private class Lifted(val layer: Layer, val target: Bitmap, val before: Bitmap, val image: Bitmap, val matrix: Matrix)
+    private var lifted: Lifted? = null
+    val selecting get() = lifted != null
+    private var clip: Pair<Bitmap, Matrix>? = null
+    private val outline = Path()
+    private var marking = false
+    private var dragging = false
+    private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val guide = Paint().apply {
+        style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.rgb(90, 110, 255)
+        pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
+    }
+    private var startX = 0f
+    private var startY = 0f
+    private val shaped get() = tool == Tool.LINE || tool == Tool.RECT || tool == Tool.OVAL || tool == Tool.GRADIENT
     private val points = mutableListOf<FloatArray>()
     private var length = 0f
     private var seed = 0
@@ -219,6 +254,8 @@ class DrawView(context: Context, private val root: File) : View(context) {
                 l.locked = o.getBoolean("locked")
                 l.opacity = o.getDouble("opacity").toFloat()
                 l.mode = BlendMode.valueOf(o.getString("mode"))
+                l.alphaLock = o.optBoolean("alphaLock")
+                l.clip = o.optBoolean("clip")
                 val index = o.getJSONArray("cels")
                 for (f in 0 until frames) {
                     val v = index.get(f)
@@ -254,7 +291,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
         val list = JSONArray()
         layers.forEach { l ->
             list.put(JSONObject().put("name", l.name).put("visible", l.visible).put("locked", l.locked)
-                .put("opacity", l.opacity.toDouble()).put("mode", l.mode.name)
+                .put("opacity", l.opacity.toDouble()).put("mode", l.mode.name).put("alphaLock", l.alphaLock).put("clip", l.clip)
                 .put("cels", JSONArray(l.cels.map { cel ->
                     val id = idOf(cel)
                     if (used.add(id) && (written.add(id) || cel in changedCels))
@@ -291,6 +328,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     fun start() { marker.writeText("1") }
 
     fun save() {
+        place()
         persist()
         io.submit {}.get()
         marker.delete()
@@ -321,6 +359,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     fun discardHistory() { io.submit { history().forEach { remove(it) } }.get() }
 
     fun antiCrashUndo() {
+        place()
         if (playing || drawing) return
         io.submit {}.get()
         val entry = history().firstOrNull() ?: return toast("Nothing to recover")
@@ -345,6 +384,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     fun addLayer() {
+        place()
         if (layers.size >= 10) return toast("Layer limit is 10")
         var n = layers.size + 1
         while (layers.any { it.name == "Layer $n" }) n++
@@ -355,6 +395,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     fun deleteLayer() {
+        place()
         if (layers.size == 1 || active.locked) return toast("Can't delete a locked or only layer")
         val gone = layers.removeAt(current)
         undos.removeAll { it.layer == gone }
@@ -364,6 +405,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     fun moveLayer(by: Int) {
+        place()
         val to = current + by
         if (to !in layers.indices) return
         layers.add(to, layers.removeAt(current))
@@ -374,21 +416,28 @@ class DrawView(context: Context, private val root: File) : View(context) {
     private fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
     private fun compose(canvas: Canvas, live: Boolean = false) {
+        var base: Layer? = null
         layers.forEach { l ->
+            val under = base
+            if (!l.clip) base = l
             if (!l.visible) return@forEach
             val group = Paint().apply { alpha = (l.opacity * 255).toInt(); blendMode = l.mode }
+            canvas.saveLayer(0f, 0f, SIZE.toFloat(), SIZE.toFloat(), group)
+            canvas.drawBitmap(l.bitmap, 0f, 0f, null)
+            val held = lifted
+            if (live && held != null && held.target === l.bitmap) canvas.drawBitmap(held.image, held.matrix, smooth)
             if (live && drawing && l == active) {
-                canvas.saveLayer(0f, 0f, SIZE.toFloat(), SIZE.toFloat(), group)
-                canvas.drawBitmap(l.bitmap, 0f, 0f, null)
                 canvas.drawBitmap(stroke, 0f, 0f, compositePaint())
-                canvas.restore()
-            } else canvas.drawBitmap(l.bitmap, 0f, 0f, group)
+                if (mirror) canvas.drawBitmap(stroke, flip(), compositePaint())
+            }
+            if (l.clip && under != null) canvas.drawBitmap(under.bitmap, 0f, 0f, clipPaint)
+            canvas.restore()
         }
     }
 
-    private fun ghost(canvas: Canvas, f: Int, tint: Int) {
+    private fun ghost(canvas: Canvas, f: Int, tint: Int, level: Int) {
         if (f !in 0 until frames) return
-        val paint = Paint().apply { colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN); alpha = 70 }
+        val paint = Paint().apply { colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN); alpha = level }
         layers.forEach { if (it.visible && it.cels[f] !== it.bitmap) canvas.drawBitmap(it.cels[f], 0f, 0f, paint) }
     }
 
@@ -408,7 +457,11 @@ class DrawView(context: Context, private val root: File) : View(context) {
 
     private fun compositePaint() = composite.apply {
         alpha = (brushAlpha * 255).toInt()
-        xfermode = if (eraser) PorterDuffXfermode(PorterDuff.Mode.DST_OUT) else null
+        xfermode = when {
+            eraser -> PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+            active.alphaLock -> PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+            else -> null
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -418,10 +471,24 @@ class DrawView(context: Context, private val root: File) : View(context) {
         canvas.clipRect(0, 0, SIZE, SIZE)
         canvas.drawRect(0f, 0f, SIZE.toFloat(), SIZE.toFloat(), paper)
         if (onion && !playing) {
-            ghost(canvas, frame - 1, Color.RED)
-            ghost(canvas, frame + 1, Color.GREEN)
+            for (k in onionRange downTo 1) {
+                ghost(canvas, frame - k, Color.RED, onionAlpha / k)
+                ghost(canvas, frame + k, Color.GREEN, onionAlpha / k)
+            }
         }
         compose(canvas, true)
+        if (grid) for (i in 0..SIZE step 64) {
+            canvas.drawLine(i.toFloat(), 0f, i.toFloat(), SIZE.toFloat(), gridPaint)
+            canvas.drawLine(0f, i.toFloat(), SIZE.toFloat(), i.toFloat(), gridPaint)
+        }
+        if (marking) canvas.drawPath(outline, guide)
+        lifted?.let {
+            val w = it.image.width.toFloat()
+            val h = it.image.height.toFloat()
+            val c = floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h)
+            it.matrix.mapPoints(c)
+            canvas.drawPath(Path().apply { moveTo(c[0], c[1]); lineTo(c[2], c[3]); lineTo(c[4], c[5]); lineTo(c[6], c[7]); close() }, guide)
+        }
         canvas.restore()
     }
 
@@ -438,7 +505,9 @@ class DrawView(context: Context, private val root: File) : View(context) {
         length = line(last ?: next, next, length, null)
     }
 
-    // Draws one input segment in short pieces so the width can change along it.
+    private fun isLine(k: Brush) = k == Brush.PEN || k == Brush.DIP || k == Brush.MARKER || k == Brush.FELT
+
+    // Draws one input segment in short pieces so size and opacity can change along it.
     private fun line(a: FloatArray, b: FloatArray, start: Float, total: Float?): Float {
         val set = active()
         val kind = if (eraser) Brush.PEN else brush
@@ -453,29 +522,46 @@ class DrawView(context: Context, private val root: File) : View(context) {
             val x1 = a[0] + (b[0] - a[0]) * t1
             val y1 = a[1] + (b[1] - a[1]) * t1
             val d = start + whole * t1
+            val left = if (total == null) Float.MAX_VALUE else (total - d).coerceAtLeast(0f)
             var taper = 1f
-            if (d < set.startLength) taper *= set.startSize + (1 - set.startSize) * d / set.startLength
-            if (total != null && total - d < set.endLength)
-                taper *= set.endSize + (1 - set.endSize) * (total - d).coerceAtLeast(0f) / set.endLength
-            val force = a[2].coerceIn(set.minSize, 1f)
-            val w = brushSize * taper * if (kind == Brush.DIP) force * force else force
+            var fade = 1f
+            if (d < set.startLength) {
+                taper *= set.startSize + (1 - set.startSize) * d / set.startLength
+                fade *= set.startOpacity + (1 - set.startOpacity) * d / set.startLength
+            }
+            if (left < set.endLength) {
+                taper *= set.endSize + (1 - set.endSize) * left / set.endLength
+                fade *= set.endOpacity + (1 - set.endOpacity) * left / set.endLength
+            }
+            val press = a[2]
+            val force = if (kind == Brush.FELT) 1f else (1 - set.pressureSize * (1 - press)).coerceIn(set.minSize, 1f)
+            var w = brushSize * taper * if (kind == Brush.DIP) force * force else force
+            var level = fade * (1 - set.pressureOpacity * (1 - press))
+            if (!isLine(kind)) {
+                w *= 1 - set.sizeJitter * rng.nextFloat()
+                level *= 1 - set.opacityJitter * rng.nextFloat()
+            }
             if (w < 0.3f) continue
-            if (kind == Brush.PEN || kind == Brush.DIP || kind == Brush.MARKER) {
+            val alpha = (255 * level).toInt().coerceIn(0, 255)
+            if (isLine(kind)) {
                 pen.color = paint
+                pen.alpha = alpha
+                pen.xfermode = if (alpha < 255) PorterDuffXfermode(PorterDuff.Mode.SRC) else null
                 pen.strokeWidth = w
                 pen.strokeCap = if (kind == Brush.MARKER) Paint.Cap.SQUARE else Paint.Cap.ROUND
                 strokeCanvas.drawLine(x0, y0, x1, y1, pen)
+                pen.xfermode = null
             } else {
                 val piece = whole / count
                 val step = max(w * set.spacing, 1f)
                 var at = (step - travelled).coerceAtLeast(0f)
                 while (at <= piece && piece > 0) {
-                    stamp(kind, x0 + (x1 - x0) * at / piece, y0 + (y1 - y0) * at / piece, w / 2, paint)
+                    stamp(kind, x0 + (x1 - x0) * at / piece, y0 + (y1 - y0) * at / piece, w / 2, paint, alpha, set)
                     at += step
                 }
                 travelled = (travelled + piece) % step
             }
-            val r = w / 2 + 2
+            val r = w / 2 + 2 + if (isLine(kind)) 0f else set.scatter * w
             dirty.union(min(x0, x1) - r, min(y0, y1) - r, max(x0, x1) + r, max(y0, y1) + r)
         }
         return start + whole
@@ -484,35 +570,245 @@ class DrawView(context: Context, private val root: File) : View(context) {
     // The end of a stroke is only known on release, so redraw it with the end taper.
     private fun finishStroke() {
         val set = active()
-        if (set.endLength > 0 && set.endSize != 1f) {
+        if (points.isNotEmpty() && set.endLength > 0 && (set.endSize != 1f || set.endOpacity != 1f)) {
             stroke.eraseColor(0)
             travelled = 0f
             rng = Random(seed)
             var d = 0f
             for (i in points.indices) d = line(points[max(i - 1, 0)], points[i], d, length)
         }
+        if (mirror) {
+            val copy = stroke.copy(Bitmap.Config.ARGB_8888, false)
+            strokeCanvas.drawBitmap(copy, flip(), null)
+            dirty.union(SIZE - dirty.right, dirty.top, SIZE - dirty.left, dirty.bottom)
+        }
         commit()
     }
 
-    private fun stamp(kind: Brush, x: Float, y: Float, r: Float, c: Int) {
-        if (kind == Brush.PENCIL) {
+    private fun flip() = Matrix().apply { setScale(-1f, 1f, SIZE / 2f, 0f) }
+
+    private fun shape(sx: Float, sy: Float) {
+        val (x, y) = toDoc(sx, sy).let { it[0] to it[1] }
+        stroke.eraseColor(0)
+        pen.color = color
+        pen.strokeWidth = brushSize
+        pen.strokeCap = Paint.Cap.ROUND
+        val box = RectF(min(startX, x), min(startY, y), max(startX, x), max(startY, y))
+        when (tool) {
+            Tool.LINE -> strokeCanvas.drawLine(startX, startY, x, y, pen)
+            Tool.RECT -> strokeCanvas.drawRect(box, pen)
+            Tool.GRADIENT -> {
+                val c = color
+                strokeCanvas.drawRect(0f, 0f, SIZE.toFloat(), SIZE.toFloat(), Paint().apply {
+                    shader = LinearGradient(startX, startY, x, y, c, c and 0xFFFFFF, Shader.TileMode.CLAMP)
+                })
+            }
+            else -> strokeCanvas.drawOval(box, pen)
+        }
+        dirty.set(box)
+        dirty.inset(-brushSize, -brushSize)
+        if (tool == Tool.GRADIENT) dirty.set(0f, 0f, SIZE.toFloat(), SIZE.toFloat())
+    }
+
+    private fun lift() {
+        marking = false
+        outline.close()
+        val bounds = RectF().also { outline.computeBounds(it, true) }
+        val r = Rect().also { bounds.roundOut(it) }
+        if (!r.intersect(0, 0, SIZE, SIZE) || r.width() < 4 || r.height() < 4) return
+        val before = active.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        val image = Bitmap.createBitmap(r.width(), r.height(), Bitmap.Config.ARGB_8888)
+        Canvas(image).apply {
+            translate(-r.left.toFloat(), -r.top.toFloat())
+            clipPath(outline)
+            drawBitmap(before, 0f, 0f, null)
+        }
+        Canvas(active.bitmap).drawPath(outline, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
+        lifted = Lifted(active, active.bitmap, before, image, Matrix().apply { setTranslate(r.left.toFloat(), r.top.toFloat()) })
+        changed()
+    }
+
+    private fun finish(stamp: Boolean) {
+        val held = lifted ?: return
+        lifted = null
+        if (stamp) Canvas(held.target).drawBitmap(held.image, held.matrix, smooth)
+        undos.addLast(Patch(held.layer, held.target, 0, 0, held.before))
+        redos.clear()
+        while (undos.size > 1 && undos.sumOf { it.pixels.byteCount.toLong() } > UNDO_LIMIT) undos.removeFirst()
+        record(undos.last())
+        changedCels.add(held.target)
+        changed()
+    }
+
+    fun place() = finish(true)
+    fun erase() = finish(false)
+
+    fun cancelSelection() {
+        val held = lifted ?: return
+        lifted = null
+        Canvas(held.target).drawBitmap(held.before, 0f, 0f, replace)
+        changedCels.add(held.target)
+        changed()
+    }
+
+    private fun adjust(change: Matrix.(Float, Float) -> Unit) {
+        val held = lifted ?: return
+        held.matrix.change(held.image.width / 2f, held.image.height / 2f)
+        invalidate()
+    }
+
+    fun mirrorSelection() = adjust { x, y -> preScale(-1f, 1f, x, y) }
+    fun flipSelection() = adjust { x, y -> preScale(1f, -1f, x, y) }
+    fun rotateSelection() = adjust { x, y -> preRotate(90f, x, y) }
+    fun scaleSelection(f: Float) = adjust { x, y -> preScale(f, f, x, y) }
+
+    fun copySelection() {
+        lifted?.let { clip = it.image to Matrix(it.matrix); toast("Copied") }
+    }
+
+    fun paste() {
+        place()
+        val (image, matrix) = clip ?: return toast("Copy a selection first")
+        if (!writable()) return
+        lifted = Lifted(active, active.bitmap, active.bitmap.copy(Bitmap.Config.ARGB_8888, false), image, Matrix(matrix))
+        changed()
+    }
+
+    fun float(image: Bitmap) {
+        place()
+        if (!writable()) return
+        val s = min(1f, SIZE * 0.9f / max(image.width, image.height))
+        val m = Matrix().apply {
+            setScale(s, s)
+            postTranslate((SIZE - image.width * s) / 2, (SIZE - image.height * s) / 2)
+        }
+        lifted = Lifted(active, active.bitmap, active.bitmap.copy(Bitmap.Config.ARGB_8888, false), image, m)
+        changed()
+    }
+
+    fun addText(text: String, px: Float) {
+        val ink = color
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = px; color = ink }
+        val lines = text.lines()
+        val h = (px * 1.25f).toInt()
+        val w = ceil(lines.maxOf { p.measureText(it) }).toInt() + 4
+        if (w > 4096 || h * lines.size > 4096) return toast("Text is too large")
+        val image = Bitmap.createBitmap(w, h * lines.size + 4, Bitmap.Config.ARGB_8888)
+        val c = Canvas(image)
+        lines.forEachIndexed { i, line -> c.drawText(line, 2f, 2f + (i + 1) * h - px * 0.25f, p) }
+        float(image)
+    }
+
+    // Bakes a motion tween: later frames of this layer become moved, turned, scaled and faded copies of this frame.
+    fun tween(count: Int, dx: Float, dy: Float, turn: Float, scale: Float, endAlpha: Float, ease: Int) {
+        place()
+        if (active.locked) return toast("Layer is locked")
+        if (!room(count)) return
+        val src = active.cels[frame]
+        while (frame + count >= frames) { layers.forEach { it.cels.add(it.cels.last()) }; frames++ }
+        val px = IntArray(SIZE * SIZE)
+        src.getPixels(px, 0, SIZE, 0, 0, SIZE, SIZE)
+        var l = SIZE; var t = SIZE; var r = -1; var u = -1
+        for (i in px.indices) if (px[i] ushr 24 != 0) { l = min(l, i % SIZE); r = max(r, i % SIZE); t = min(t, i / SIZE); u = max(u, i / SIZE) }
+        val cx = if (r < 0) SIZE / 2f else (l + r) / 2f
+        val cy = if (r < 0) SIZE / 2f else (t + u) / 2f
+        for (i in 1..count) {
+            val k = i / count.toFloat()
+            val e = when (ease) { 1 -> k * k; 2 -> 1 - (1 - k) * (1 - k); 3 -> k * k * (3 - 2 * k); else -> k }
+            val s = 1 + (scale - 1) * e
+            val m = Matrix().apply {
+                postScale(s, s, cx, cy)
+                postRotate(turn * e, cx, cy)
+                postTranslate(dx * e, dy * e)
+            }
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (255 * (1 + (endAlpha - 1) * e)).toInt().coerceIn(0, 255) }
+            active.cels[frame + i] = blankCel().also { Canvas(it).drawBitmap(src, m, paint) }
+        }
+        changed()
+    }
+
+    fun flipView() {
+        view.postScale(-1f, 1f, width / 2f, 0f)
+        invalidate()
+    }
+
+    fun duplicateLayer() {
+        place()
+        val src = active
+        if (!room(src.cels.distinct().size)) return
+        val copies = HashMap<Bitmap, Bitmap>()
+        val l = Layer(src.name + " copy").also {
+            it.visible = src.visible; it.opacity = src.opacity; it.mode = src.mode
+            it.alphaLock = src.alphaLock; it.clip = src.clip
+            src.cels.forEach { c -> it.cels.add(copies.getOrPut(c) { copyOf(c) }) }
+        }
+        layers.add(++current, l)
+        changed()
+    }
+
+    fun mergeDown() {
+        place()
+        if (current == 0) return toast("There is no layer below")
+        val upper = layers[current]
+        val lower = layers[current - 1]
+        if (lower.locked || upper.locked) return toast("Unlock both layers first")
+        val done = HashMap<Pair<Bitmap, Bitmap>, Bitmap>()
+        for (f in 0 until frames) {
+            val a = lower.cels[f]
+            val b = upper.cels[f]
+            lower.cels[f] = done.getOrPut(a to b) {
+                copyOf(a).also { out ->
+                    if (upper.visible) Canvas(out).drawBitmap(b, 0f, 0f,
+                        Paint().apply { alpha = (upper.opacity * 255).toInt(); blendMode = upper.mode })
+                }
+            }
+        }
+        undos.removeAll { it.layer === upper || it.layer === lower }
+        redos.removeAll { it.layer === upper || it.layer === lower }
+        layers.removeAt(current--)
+        changed()
+    }
+
+    fun filter(matrix: ColorMatrix) {
+        place()
+        if (drawing || playing || !writable()) return
+        val before = active.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        undos.addLast(Patch(active, active.bitmap, 0, 0, before))
+        redos.clear()
+        while (undos.size > 1 && undos.sumOf { it.pixels.byteCount.toLong() } > UNDO_LIMIT) undos.removeFirst()
+        active.bitmap.eraseColor(0)
+        Canvas(active.bitmap).drawBitmap(before, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
+        record(undos.last())
+        changedCels.add(active.bitmap)
+        changed()
+    }
+
+    private fun stamp(kind: Brush, px: Float, py: Float, r: Float, c: Int, level: Int, set: BrushSettings) {
+        val x = px + (rng.nextFloat() - 0.5f) * 4 * set.scatter * r
+        val y = py + (rng.nextFloat() - 0.5f) * 4 * set.scatter * r
+        if (kind == Brush.PENCIL || kind == Brush.CRAYON || kind == Brush.CHALK) {
+            val dots = when (kind) { Brush.CRAYON -> 14; Brush.CHALK -> 10; else -> 6 }
             dab.shader = null
             dab.color = c
-            dab.alpha = 110
-            repeat(6) {
+            dab.alpha = (when (kind) { Brush.CRAYON -> 90; Brush.CHALK -> 60; else -> 110 }) * level / 255
+            repeat(dots) {
                 val a = rng.nextFloat() * 6.283f
                 val d = sqrt(rng.nextFloat()) * r
-                strokeCanvas.drawCircle(x + cos(a) * d, y + sin(a) * d, max(r * 0.12f, 0.6f), dab)
+                strokeCanvas.drawCircle(x + cos(a) * d, y + sin(a) * d, max(r * if (kind == Brush.PENCIL) 0.12f else 0.2f, 0.6f), dab)
             }
         } else {
             val water = kind == Brush.WATERCOLOR
             val solid = c or (0xFF shl 24)
             val clear = c and 0xFFFFFF
             dab.color = Color.BLACK
-            dab.alpha = if (water) 22 else 30
+            dab.alpha = (if (water) 22 else 30) * level / 255
             dab.shader = RadialGradient(x, y, max(r, 1f), intArrayOf(solid, solid, clear),
-                floatArrayOf(0f, active().hardness * 0.95f, 1f), Shader.TileMode.CLAMP)
+                floatArrayOf(0f, set.hardness * 0.95f, 1f), Shader.TileMode.CLAMP)
+            strokeCanvas.save()
+            strokeCanvas.rotate(set.angle, x, y)
+            strokeCanvas.scale(1f, set.roundness, x, y)
             strokeCanvas.drawCircle(x, y, r, dab)
+            strokeCanvas.restore()
         }
     }
 
@@ -573,8 +869,31 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     private fun begin(e: MotionEvent) {
+        val at = toDoc(e.x, e.y)
+        if (lifted != null) {
+            dragging = true
+            startX = at[0]; startY = at[1]
+            return
+        }
+        if (tool == Tool.BOX || tool == Tool.LASSO) {
+            if (!writable()) return
+            marking = true
+            startX = at[0]; startY = at[1]
+            outline.reset()
+            outline.moveTo(startX, startY)
+            return
+        }
         tap = tool == Tool.FILL || tool == Tool.PICK
         if (tap || !writable()) return
+        if (shaped) {
+            val p = toDoc(e.x, e.y)
+            startX = p[0]; startY = p[1]
+            points.clear()
+            stroke.eraseColor(0)
+            dirty.setEmpty()
+            drawing = true
+            return
+        }
         travelled = 0f
         length = 0f
         points.clear()
@@ -603,6 +922,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     private fun swap(from: ArrayDeque<Patch>, to: ArrayDeque<Patch>) {
+        place()
         if (drawing) return
         if (from.lastOrNull()?.layer?.locked == true) return toast("Unlock the layer first")
         val p = from.removeLastOrNull() ?: return
@@ -619,6 +939,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     fun redo() = swap(redos, undos)
 
     fun clear() {
+        place()
         if (!writable()) return
         undos.addLast(Patch(active, active.bitmap, 0, 0, active.bitmap.copy(Bitmap.Config.ARGB_8888, false)))
         redos.clear()
@@ -636,10 +957,17 @@ class DrawView(context: Context, private val root: File) : View(context) {
         val d = max(hypot(dx, dy), 1f)
         val a = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
         if (apply) {
-            view.postTranslate(-midX, -midY)
-            view.postScale(d / span, d / span)
-            view.postRotate(a - angle)
-            view.postTranslate(mx, my)
+            val change = Matrix().apply {
+                postTranslate(-midX, -midY)
+                postScale(d / span, d / span)
+                postRotate(a - angle)
+                postTranslate(mx, my)
+            }
+            val held = lifted
+            if (held == null) view.postConcat(change) else {
+                view.invert(inverse)
+                held.matrix.postConcat(Matrix(view).apply { postConcat(change); postConcat(inverse) })
+            }
         }
         midX = mx; midY = my; span = d; angle = a
     }
@@ -648,9 +976,21 @@ class DrawView(context: Context, private val root: File) : View(context) {
         if (playing) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> begin(e)
-            MotionEvent.ACTION_POINTER_DOWN -> { drawing = false; tap = false; gesture(e, false) }
+            MotionEvent.ACTION_POINTER_DOWN -> { drawing = false; tap = false; marking = false; dragging = false; gesture(e, false) }
             MotionEvent.ACTION_MOVE ->
                 if (e.pointerCount >= 2) gesture(e, span > 0f)
+                else if (marking) {
+                    val q = toDoc(e.x, e.y)
+                    if (tool == Tool.LASSO) outline.lineTo(q[0], q[1]) else {
+                        outline.reset()
+                        outline.addRect(min(startX, q[0]), min(startY, q[1]), max(startX, q[0]), max(startY, q[1]), Path.Direction.CW)
+                    }
+                } else if (dragging) {
+                    val q = toDoc(e.x, e.y)
+                    lifted?.matrix?.postTranslate(q[0] - startX, q[1] - startY)
+                    startX = q[0]; startY = q[1]
+                }
+                else if (drawing && shaped) shape(e.x, e.y)
                 else if (drawing) {
                     for (i in 0 until e.historySize)
                         segment(e.getHistoricalX(i), e.getHistoricalY(i), pressureOf(e, e.getHistoricalPressure(i)))
@@ -658,8 +998,8 @@ class DrawView(context: Context, private val root: File) : View(context) {
                 }
             // Re-baseline when a third finger changes which two are tracked.
             MotionEvent.ACTION_POINTER_UP -> if (e.pointerCount > 2) span = 0f
-            MotionEvent.ACTION_UP -> release(e)
-            MotionEvent.ACTION_CANCEL -> drawing = false
+            MotionEvent.ACTION_UP -> { dragging = false; if (marking) lift() else release(e) }
+            MotionEvent.ACTION_CANCEL -> { drawing = false; marking = false; dragging = false }
         }
         invalidate()
         return true

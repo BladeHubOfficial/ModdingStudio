@@ -1,6 +1,10 @@
 package com.studio.draw
 
 import android.graphics.*
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -83,6 +87,117 @@ private fun writeAtlas(out: OutputStream, draw: DrawView, file: String, text: St
     return "Exported $width x $height sheet, ${list.size} frames"
 }
 
+private fun lzw(data: ByteArray, out: OutputStream) {
+    out.write(8)
+    val bytes = java.io.ByteArrayOutputStream()
+    var acc = 0
+    var bits = 0
+    var size = 9
+    var next = 258
+    val dict = HashMap<Int, Int>()
+    fun put(code: Int) {
+        acc = acc or (code shl bits)
+        bits += size
+        while (bits >= 8) { bytes.write(acc and 255); acc = acc ushr 8; bits -= 8 }
+        if (next > (1 shl size) - 1 && size < 12) size++
+    }
+    put(256)
+    var prefix = data[0].toInt() and 255
+    for (i in 1 until data.size) {
+        val c = data[i].toInt() and 255
+        val key = (prefix shl 8) or c
+        val hit = dict[key]
+        if (hit != null) { prefix = hit; continue }
+        put(prefix)
+        if (next < 4096) dict[key] = next++ else { put(256); dict.clear(); next = 258; size = 9 }
+        prefix = c
+    }
+    put(prefix)
+    put(257)
+    if (bits > 0) bytes.write(acc and 255)
+    val all = bytes.toByteArray()
+    var p = 0
+    while (p < all.size) { val n = min(255, all.size - p); out.write(n); out.write(all, p, n); p += n }
+    out.write(0)
+}
+
+// Animated GIF with a fixed 216-color palette. Pixels under 50% opacity become transparent.
+private fun writeGif(out: OutputStream, frames: List<Bitmap>, fps: Int) {
+    val w = frames[0].width
+    val h = frames[0].height
+    fun short(v: Int) { out.write(v and 255); out.write(v shr 8 and 255) }
+    out.write("GIF89a".toByteArray()); short(w); short(h); out.write(0xF7); out.write(0); out.write(0)
+    for (i in 0 until 256) {
+        if (i < 216) { out.write(i / 36 * 51); out.write(i / 6 % 6 * 51); out.write(i % 6 * 51) }
+        else repeat(3) { out.write(i) }
+    }
+    out.write(byteArrayOf(0x21, 0xFF.toByte(), 0x0B)); out.write("NETSCAPE2.0".toByteArray()); out.write(byteArrayOf(3, 1, 0, 0, 0))
+    frames.forEach { b ->
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, 0, 0, w, h)
+        val index = ByteArray(w * h) { i ->
+            val c = px[i]
+            if (c ushr 24 < 128) 255.toByte()
+            else (((c shr 16 and 255) * 5 + 127) / 255 * 36 + ((c shr 8 and 255) * 5 + 127) / 255 * 6 + ((c and 255) * 5 + 127) / 255).toByte()
+        }
+        out.write(byteArrayOf(0x21, 0xF9.toByte(), 4, 0x09)); short(max(100 / fps, 2)); out.write(255); out.write(0)
+        out.write(0x2C); short(0); short(0); short(w); short(h); out.write(0)
+        lzw(index, out)
+    }
+    out.write(0x3B)
+}
+
+private fun writeMp4(file: java.io.File, frames: List<Bitmap>, fps: Int) {
+    val w = frames[0].width
+    val h = frames[0].height
+    val format = MediaFormat.createVideoFormat("video/avc", w, h).apply {
+        setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+        setInteger(MediaFormat.KEY_BIT_RATE, w * h * 6)
+        setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+    }
+    val codec = MediaCodec.createEncoderByType("video/avc")
+    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+    val surface = codec.createInputSurface()
+    codec.start()
+    val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    val info = MediaCodec.BufferInfo()
+    var track = -1
+    var written = 0L
+    fun drain(end: Boolean) {
+        if (end) codec.signalEndOfInputStream()
+        while (true) {
+            val i = codec.dequeueOutputBuffer(info, 10_000)
+            if (i == MediaCodec.INFO_TRY_AGAIN_LATER) { if (!end) return }
+            else if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { track = muxer.addTrack(codec.outputFormat); muxer.start() }
+            else if (i >= 0) {
+                val data = codec.getOutputBuffer(i)!!
+                if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
+                if (info.size > 0 && track >= 0) {
+                    info.presentationTimeUs = written++ * 1_000_000L / fps
+                    muxer.writeSampleData(track, data, info)
+                }
+                codec.releaseOutputBuffer(i, false)
+                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+            }
+        }
+    }
+    try {
+        frames.forEach { b ->
+            val canvas = surface.lockHardwareCanvas()
+            canvas.drawColor(Color.WHITE)
+            canvas.drawBitmap(b, 0f, 0f, null)
+            surface.unlockCanvasAndPost(canvas)
+            drain(false)
+        }
+        drain(true)
+    } finally {
+        codec.stop(); codec.release(); surface.release()
+        if (track >= 0) muxer.stop()
+        muxer.release()
+    }
+}
+
 @Composable
 fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
     val context = LocalContext.current
@@ -106,6 +221,31 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
+    fun animation(uri: android.net.Uri?, mp4: Boolean) {
+        if (uri == null) return
+        val frames = (0 until draw.frames).map { f ->
+            val b = draw.render(f)
+            val side = (b.width * scale).toInt() / 2 * 2
+            if (side == b.width) b else Bitmap.createScaledBitmap(b, side, side, true)
+        }
+        val fps = draw.fps
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        Toast.makeText(context, "Exporting…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val message = try {
+                if (mp4) {
+                    val temp = java.io.File(context.cacheDir, "export.mp4")
+                    writeMp4(temp, frames, fps)
+                    context.contentResolver.openOutputStream(uri)!!.use { o -> temp.inputStream().use { it.copyTo(o) } }
+                    temp.delete()
+                } else context.contentResolver.openOutputStream(uri)!!.buffered().use { writeGif(it, frames, fps) }
+                "Exported ${frames.size} frames"
+            } catch (e: Exception) { "Export failed: ${e.message}" }
+            handler.post { Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
+        }.start()
+    }
+    val gif = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/gif")) { animation(it, false) }
+    val mp4 = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { animation(it, true) }
     AlertDialog(onDismissRequest = close, title = { Text("Export") },
         confirmButton = { TextButton({ save.launch("$safe.zip") }) { Text("Sprite sheet + XML") } },
         dismissButton = { TextButton(png) { Text("This frame as PNG") } },
@@ -119,6 +259,10 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
                 TextButton({ scale = if (scale == 1f) 0.25f else scale * 2 }) { Text(percent) }
                 Row { Checkbox(trim, { trim = it }); Text("Trim transparent edges") }
                 Row { Checkbox(pngs, { pngs = it }); Text("Include each frame as PNG") }
+                Row {
+                    TextButton({ gif.launch("$safe.gif") }) { Text("Animated GIF") }
+                    TextButton({ mp4.launch("$safe.mp4") }) { Text("MP4 video") }
+                }
             }
         })
 }

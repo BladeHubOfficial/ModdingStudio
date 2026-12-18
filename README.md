@@ -1,10 +1,10 @@
-# ModdingStudio 0.5 (Phase 5, not yet compiled or tested)
+# ModdingStudio 0.10 (Phase 10, not yet compiled or tested)
 
 ## Build from a phone
 1. Create a GitHub repository with a README and open a Codespace on it.
-2. Upload ModdingStudio-Phase5.zip into the Codespace, then run:
-   unzip -o ModdingStudio-Phase5.zip && rm ModdingStudio-Phase5.zip && git add -A && git commit -m "Phase 5" && git push
-3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase5-apk.
+2. Upload ModdingStudio-Phase10.zip into the Codespace, then run:
+   unzip -o ModdingStudio-Phase10.zip && rm ModdingStudio-Phase10.zip && git add -A && git commit -m "Phase 10" && git push
+3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase10-apk.
 4. Unzip it and install app-debug.apk.
 
 ## Build on a computer
@@ -27,5 +27,21 @@ PNG frames. AntiCrash Undo: last 5 strokes, erases, fills and clears, kept on di
 Phase 5: home screen, project gallery, per-brush settings (start/end size and length, stabilizer,
 pressure minimum, spacing, hardness).
 
+Phase 6: custom brushes, ibisPaint brush QR import (size, opacity, minimum size, name), line, rectangle,
+ellipse, mirror drawing, grayscale and invert.
+
+Phase 7: rectangle and lasso selection, move, scale, rotate, flip, copy, paste, delete.
+
+Phase 8: brush panel with stroke preview and tabs (Type, Basic, Shape, Jitter, Dynamic, Settings):
+start/end thickness, opacity and duration, roundness, angle, jitter, scatter, pressure response.
+New brushes: felt-tip pen, crayon, chalk.
+
+Phase 9 (from the ibisPaint tutorial index): alpha lock, clipping, merge down, duplicate and rename layers,
+all 17 blend modes, gradient tool, text tool, import image, grid, flip canvas view, basic filters.
+
+Phase 10: animated GIF and MP4 export (uses the Scale setting, white background in MP4), motion tween
+(move, rotate, scale, fade, easing), onion skin opacity and range.
+
 ## Not built yet
-Selection/transform, more brushes, masks, filters, rulers, vector tools, tweens, camera, symbols, audio, GIF/MP4.
+Rulers, polygon and curve tools, layer masks and folders, color-range selection, blur and style filters, liquify,
+canvas size and resolution, vector layers, camera, symbols, audio, shape tweens, custom XML templates.

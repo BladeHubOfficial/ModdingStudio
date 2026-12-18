@@ -63,7 +63,7 @@ fun Home(openGallery: () -> Unit) {
         Arrangement.Center, Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(160.dp))
         Text("ModdingStudio", style = MaterialTheme.typography.headlineLarge, color = Color.White)
-        Text("Version 0.5", color = Color.White)
+        Text("Version 0.10", color = Color.White)
         Spacer(Modifier.height(56.dp))
         Circle(Icons.Filled.Brush, "My Gallery", openGallery)
     }

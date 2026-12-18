@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.studio.draw"
     compileSdk = 35
-    defaultConfig { applicationId = "com.moddingstudio.app"; minSdk = 29; targetSdk = 35; versionCode = 6; versionName = "0.5" }
+    defaultConfig { applicationId = "com.moddingstudio.app"; minSdk = 29; targetSdk = 35; versionCode = 11; versionName = "0.10" }
     val key = rootProject.file("debug.keystore")
     if (key.exists()) signingConfigs.getByName("debug") {
         storeFile = key; storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
@@ -16,6 +16,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    implementation("com.google.zxing:core:3.5.3")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
