@@ -1,6 +1,8 @@
 package com.studio.draw
 
 import android.graphics.Bitmap
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import android.graphics.ColorMatrix
 import android.graphics.ImageDecoder
 import androidx.activity.compose.BackHandler
@@ -102,9 +104,23 @@ class MainActivity : ComponentActivity() {
         var panels by remember { mutableStateOf(true) }
         var brushes by remember { mutableStateOf(false) }
         var tuning by remember { mutableStateOf(false) }
-        var tools by remember { mutableStateOf(false) }
+        var toolPopup by remember { mutableStateOf(false) }
+        var filterMenu by remember { mutableStateOf(false) }
+        var canvasMenu by remember { mutableStateOf(false) }
+        var exitMenu by remember { mutableStateOf(false) }
+        val refPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) try {
+                draw.reference = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { d, info, _ ->
+                    d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val big = maxOf(info.size.width, info.size.height)
+                    if (big > 1024) d.setTargetSize(info.size.width * 1024 / big, info.size.height * 1024 / big)
+                }
+                draw.invalidate()
+            } catch (e: Exception) { Toast.makeText(this, "Couldn't open that image", Toast.LENGTH_SHORT).show() }
+        }
         var mirror by remember { mutableStateOf(false) }
         var grid by remember { mutableStateOf(false) }
+        var radial by remember { mutableIntStateOf(0) }
         var writing by remember { mutableStateOf(false) }
         val importer = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) try {
@@ -135,7 +151,7 @@ class MainActivity : ComponentActivity() {
                     }
                     val preset = importQr(image.copy(Bitmap.Config.ARGB_8888, false))
                     keep(preset); use(preset)
-                    "Imported ${preset.name}: size, opacity and minimum size"
+                    "Imported ${preset.name}: ${preset.note}"
                 } catch (e: com.google.zxing.ReaderException) { "No readable QR code. Crop to the code and try again." }
                   catch (e: Exception) { e.message ?: "Import failed" }
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
@@ -161,47 +177,13 @@ class MainActivity : ComponentActivity() {
                     Round(Icons.Filled.FormatColorFill, "Fill", tool == Tool.FILL) { tool = Tool.FILL }
                     Round(Icons.Filled.Colorize, "Eyedropper", tool == Tool.PICK) { tool = Tool.PICK }
                     Round(Icons.Filled.FitScreen, "Fit canvas") { draw.fit() }
-                    Box {
-                        Round(Icons.Filled.MoreVert, "More tools", mirror) { tools = true }
-                        DropdownMenu(tools, { tools = false }) {
-                            val items = listOf<Pair<String, () -> Unit>>(
-                                "Select rectangle" to { tool = Tool.BOX },
-                                "Select lasso" to { tool = Tool.LASSO },
-                                "Paste selection" to { tool = Tool.LASSO; draw.paste() },
-                                "Line" to { tool = Tool.LINE },
-                                "Rectangle" to { tool = Tool.RECT },
-                                "Ellipse" to { tool = Tool.OVAL },
-                                (if (mirror) "Mirror drawing: on" else "Mirror drawing: off") to { mirror = !mirror },
-                                "Gradient (color to clear)" to { tool = Tool.GRADIENT },
-                                "Add text…" to { writing = true },
-                                "Import image…" to { importer.launch("image/*") },
-                                (if (grid) "Grid: on" else "Grid: off") to { grid = !grid },
-                                "Flip canvas view" to { draw.flipView() },
-                                (if (light) "Theme: light" else "Theme: dark") to { chooseTheme(!light) },
-                                "Blur layer (small)" to { draw.blur(4) },
-                                "Blur layer (large)" to { draw.blur(14) },
-                                "Brightness +" to { draw.filter(brightness(30f)) },
-                                "Brightness −" to { draw.filter(brightness(-30f)) },
-                                "Contrast +" to { draw.filter(contrast(1.25f)) },
-                                "Saturation +" to { draw.filter(ColorMatrix().apply { setSaturation(1.4f) }) },
-                                "Saturation −" to { draw.filter(ColorMatrix().apply { setSaturation(0.6f) }) },
-                                "Sepia" to { draw.filter(sepia()) },
-                                "Black and white" to { draw.filter(blackWhite()) },
-                                "Grayscale layer" to { draw.filter(ColorMatrix().apply { setSaturation(0f) }) },
-                                "Invert layer" to { draw.filter(ColorMatrix(floatArrayOf(-1f, 0f, 0f, 0f, 255f,
-                                    0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))) },
-                                "Clear layer" to { draw.clear() },
-                            )
-                            items.forEach { (name, run) -> DropdownMenuItem({ Text(name) }, { tools = false; run() }) }
-                        }
-                    }
                     Round(Icons.Filled.FileDownload, "Export") { draw.place(); exporting = true }
                     Round(Icons.Filled.Shield, "AntiCrash Undo") { rescue = true }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                     AndroidView({ draw }, Modifier.fillMaxSize()) {
-                        it.settings = settings; it.mirror = mirror; it.grid = grid;
-                        it.backdrop = if (light) android.graphics.Color.rgb(192, 192, 192) else android.graphics.Color.rgb(38, 40, 46); if (tool != Tool.BOX && tool != Tool.LASSO) it.place(); it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
+                        it.settings = settings; it.mirror = mirror; it.radial = radial; it.grid = grid;
+                        it.backdrop = if (light) android.graphics.Color.rgb(192, 192, 192) else android.graphics.Color.rgb(38, 40, 46); if (tool != Tool.BOX && tool != Tool.LASSO && tool != Tool.WAND) it.place(); it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
                         it.onPick = { c -> color = Color(c); tool = Tool.BRUSH }
                     }
                     if (panels) Column(Modifier.align(Alignment.BottomCenter)) {
@@ -227,7 +209,46 @@ class MainActivity : ComponentActivity() {
                         tool = if (erasing) Tool.BRUSH else Tool.ERASER
                     }
                     Box {
-                        Round(Icons.Filled.Brush, "Brushes", tool == Tool.BRUSH) { brushes = true }
+                        Round(when (tool) {
+                            Tool.ERASER -> Icons.Filled.AutoFixNormal
+                            Tool.FILL -> Icons.Filled.FormatColorFill
+                            Tool.PICK -> Icons.Filled.Colorize
+                            Tool.BOX -> Icons.Filled.Crop
+                            Tool.LASSO -> Icons.Filled.Gesture
+                            Tool.GRADIENT -> Icons.Filled.Gradient
+                            Tool.WAND -> Icons.Filled.AutoFixHigh
+                            Tool.LINE, Tool.RECT, Tool.OVAL -> Icons.Filled.Edit
+                            else -> Icons.Filled.Brush
+                        }, "Tools", true) { toolPopup = true }
+                        DropdownMenu(toolPopup, { toolPopup = false }) {
+                            val tiles = listOf<Triple<ImageVector, String, () -> Unit>>(
+                                Triple(Icons.Filled.Brush, "Brush", { tool = Tool.BRUSH; brushes = true }),
+                                Triple(Icons.Filled.AutoFixNormal, "Eraser", { tool = Tool.ERASER }),
+                                Triple(Icons.Filled.FormatColorFill, "Bucket", { tool = Tool.FILL }),
+                                Triple(Icons.Filled.Colorize, "Eyedropper", { tool = Tool.PICK }),
+                                Triple(Icons.Filled.Gesture, "Lasso", { tool = Tool.LASSO }),
+                                Triple(Icons.Filled.Crop, "Select box", { tool = Tool.BOX }),
+                                Triple(Icons.Filled.AutoFixHigh, "Magic wand", { tool = Tool.WAND }),
+                                Triple(Icons.Filled.ContentPaste, "Paste", { tool = Tool.LASSO; draw.paste() }),
+                                Triple(Icons.Filled.TextFields, "Text", { writing = true }),
+                                Triple(Icons.Filled.Gradient, "Gradient", { tool = Tool.GRADIENT }),
+                                Triple(Icons.Filled.Edit, "Line", { tool = Tool.LINE }),
+                                Triple(Icons.Filled.CropSquare, "Rectangle", { tool = Tool.RECT }),
+                                Triple(Icons.Filled.RadioButtonUnchecked, "Ellipse", { tool = Tool.OVAL }),
+                                Triple(Icons.Filled.Flip, if (mirror) "Mirror: on" else "Mirror: off", { mirror = !mirror }),
+                                Triple(Icons.Filled.Flip, if (radial == 0) "Radial: off" else "Radial: $radial", { radial = when (radial) { 0 -> 3; 3 -> 4; 4 -> 6; 6 -> 8; else -> 0 } }),
+                                Triple(Icons.Filled.Tune, "Filter", { filterMenu = true }),
+                                Triple(Icons.Filled.GridOn, "Canvas", { canvasMenu = true }),
+                                Triple(Icons.Filled.Settings, "Brush settings", { tuning = true }),
+                            )
+                            Column(Modifier.width(260.dp).heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                                tiles.chunked(2).forEach { pair ->
+                                    Row {
+                                        pair.forEach { (icon, label, run) -> Tile(icon, label) { toolPopup = false; run() } }
+                                    }
+                                }
+                            }
+                        }
                         DropdownMenu(brushes, { brushes = false }) {
                             Brush.entries.forEach { b ->
                                 DropdownMenuItem({ Text(b.label) }, { brush = b; tool = Tool.BRUSH; brushes = false })
@@ -250,7 +271,19 @@ class MainActivity : ComponentActivity() {
                         Icon(Icons.Filled.Layers, "Layers")
                         Text(" ${draw.layers.size}")
                     }
-                    Round(Icons.AutoMirrored.Filled.ArrowBack, "Save and close") { closeProject() }
+                    Box {
+                        Round(Icons.AutoMirrored.Filled.ArrowBack, "Menu") { exitMenu = true }
+                        DropdownMenu(exitMenu, { exitMenu = false }) {
+                            DropdownMenuItem({ Text("Save image") }, { exitMenu = false; draw.place(); export.launch("drawing.png") },
+                                leadingIcon = { Icon(Icons.Filled.Save, null) })
+                            DropdownMenuItem({ Text("Export animation or sprite sheet") }, { exitMenu = false; draw.place(); exporting = true },
+                                leadingIcon = { Icon(Icons.Filled.FileDownload, null) })
+                            DropdownMenuItem({ Text(if (light) "Theme: light" else "Theme: dark") }, { exitMenu = false; chooseTheme(!light) },
+                                leadingIcon = { Icon(Icons.Filled.Settings, null) })
+                            DropdownMenuItem({ Text("Back to My Gallery") }, { exitMenu = false; closeProject() },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) })
+                        }
+                    }
                 }
             }
         }
@@ -271,6 +304,30 @@ class MainActivity : ComponentActivity() {
         if (rescue) RescueDialog { rescue = false }
         if (tuning) BrushDialog(brush, { brush = it; tool = Tool.BRUSH }, size, alpha, color, settings,
             { settings = it; saveBrush(prefs, brush, it) }) { tuning = false }
+        if (filterMenu) ListDialog("Filter", listOf(
+            "Brightness +" to { draw.filter(brightness(30f)) },
+            "Brightness −" to { draw.filter(brightness(-30f)) },
+            "Contrast +" to { draw.filter(contrast(1.25f)) },
+            "Saturation +" to { draw.filter(ColorMatrix().apply { setSaturation(1.4f) }) },
+            "Saturation −" to { draw.filter(ColorMatrix().apply { setSaturation(0.6f) }) },
+            "Sepia" to { draw.filter(sepia()) },
+            "Black and white" to { draw.filter(blackWhite()) },
+            "Grayscale" to { draw.filter(ColorMatrix().apply { setSaturation(0f) }) },
+            "Invert colors" to { draw.filter(ColorMatrix(floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))) },
+            "Blur (small)" to { draw.blur(4) },
+            "Blur (large)" to { draw.blur(14) },
+        )) { filterMenu = false }
+        if (canvasMenu) ListDialog("Canvas", listOf(
+            (if (grid) "Grid: on" else "Grid: off") to { grid = !grid },
+            "Flip canvas view" to { draw.flipView() },
+            "Fit canvas to screen" to { draw.fit() },
+            "Import image…" to { importer.launch("image/*") },
+            "Reference image…" to { refPicker.launch("image/*") },
+            "Remove reference" to { draw.reference = null; draw.invalidate() },
+            "Reference opacity +" to { draw.referenceAlpha = (draw.referenceAlpha + 40).coerceAtMost(255); draw.invalidate() },
+            "Reference opacity −" to { draw.referenceAlpha = (draw.referenceAlpha - 40).coerceAtLeast(20); draw.invalidate() },
+            "Clear layer" to { draw.clear() },
+        )) { canvasMenu = false }
         if (showLayers) LayerDialog { showLayers = false; draw.changed() }
     }
 
@@ -358,6 +415,8 @@ class MainActivity : ComponentActivity() {
                             "Motion tween…" to { tweening = true },
                             "Import audio…" to { audio.launch(arrayOf("audio/*")) },
                             (if (draw.hasAudio) "Remove audio" else "No audio loaded") to { draw.setAudio(null) },
+                            "Copy frame" to { draw.copyFrame() },
+                            "Paste frame" to { draw.pasteFrame() },
                             "Hold frame" to { draw.addHold() },
                             "Keyframe" to { draw.key(false) },
                             "Blank keyframe" to { draw.key(true) },
@@ -389,6 +448,19 @@ class MainActivity : ComponentActivity() {
         var s by remember { mutableFloatStateOf(first[1]) }
         var v by remember { mutableFloatStateOf(first[2]) }
         var hex by remember { mutableStateOf("%06X".format(start.toArgb() and 0xFFFFFF)) }
+        val prefs = remember { getSharedPreferences("colors", MODE_PRIVATE) }
+        val history = remember { prefs.getString("h", "").orEmpty().split(",").mapNotNull { it.toIntOrNull() } }
+        fun remember() {
+            val now = Color.hsv(h, s, v).toArgb()
+            prefs.edit().putString("h", (listOf(now) + history.filter { it != now }).take(14).joinToString(",")).apply()
+        }
+        fun load(argb: Int) {
+            val out = FloatArray(3)
+            android.graphics.Color.colorToHSV(argb, out)
+            h = out[0]; s = out[1]; v = out[2]
+            hex = "%06X".format(argb and 0xFFFFFF)
+            set(Color(argb or (0xFF shl 24)))
+        }
         fun apply() {
             val c = Color.hsv(h, s, v)
             hex = "%06X".format(c.toArgb() and 0xFFFFFF)
@@ -401,8 +473,8 @@ class MainActivity : ComponentActivity() {
             if (v < 0.05f) v = 1f
             apply()
         }
-        AlertDialog(onDismissRequest = close, confirmButton = { TextButton(close) { Text("Done") } }, text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        AlertDialog(onDismissRequest = { remember(); close() }, confirmButton = { TextButton({ remember(); close() }) { Text("Done") } }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                 Canvas(Modifier.size(220.dp)
                     .pointerInput(Unit) { detectTapGestures { at(it, size.width.toFloat()) } }
                     .pointerInput(Unit) { detectDragGestures { c, _ -> at(c.position, size.width.toFloat()) } }) {
@@ -410,6 +482,14 @@ class MainActivity : ComponentActivity() {
                     drawCircle(GradientBrush.radialGradient(listOf(Color.White, Color.Transparent)))
                 }
                 LabeledSlider("Value", v, 0f..1f) { v = it; apply() }
+                val now = Color.hsv(h, s, v)
+                Text("Red ${(now.red * 255).toInt()}  Green ${(now.green * 255).toInt()}  Blue ${(now.blue * 255).toInt()}")
+                LabeledSlider("R", now.red, 0f..1f) { load(Color(it, now.green, now.blue).toArgb()) }
+                LabeledSlider("G", now.green, 0f..1f) { load(Color(now.red, it, now.blue).toArgb()) }
+                LabeledSlider("B", now.blue, 0f..1f) { load(Color(now.red, now.green, it).toArgb()) }
+                if (history.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    history.forEach { c -> Box(Modifier.padding(3.dp).size(30.dp).background(Color(c)).border(1.dp, Color.Gray, CircleShape).clickable { load(c) }) }
+                }
                 OutlinedTextField(hex, { text ->
                     hex = text.removePrefix("#").take(6)
                     val n = hex.toIntOrNull(16)
@@ -425,56 +505,100 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun Tile(icon: ImageVector, label: String, click: () -> Unit) {
+        Column(Modifier.width(120.dp).clickable(onClick = click).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, null, Modifier.size(32.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+
+    @Composable
+    private fun ListDialog(title: String, items: List<Pair<String, () -> Unit>>, close: () -> Unit) {
+        AlertDialog(onDismissRequest = close, title = { Text(title) }, confirmButton = { TextButton(close) { Text("Close") } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    items.forEach { (name, run) -> TextButton({ close(); run() }, Modifier.fillMaxWidth()) { Text(name) } }
+                }
+            })
+    }
+
+    @Composable
     private fun LayerDialog(close: () -> Unit) {
         var rename by remember { mutableStateOf<String?>(null) }
         var rev by remember { mutableIntStateOf(0) }
+        var modeMenu by remember { mutableStateOf(false) }
         fun change(block: () -> Unit) { block(); rev++; draw.invalidate() }
-        AlertDialog(onDismissRequest = close, confirmButton = { TextButton(close) { Text("Done") } }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                rename?.let { name ->
-                    AlertDialog(onDismissRequest = { rename = null }, title = { Text("Rename layer") },
-                        text = { OutlinedTextField(name, { rename = it }, singleLine = true) },
-                        confirmButton = { TextButton({ if (name.isNotBlank()) change { draw.layers[draw.current].name = name }; rename = null }) { Text("OK") } })
-                }
+        val modes = listOf(BlendMode.SRC_OVER, BlendMode.MULTIPLY, BlendMode.SCREEN, BlendMode.OVERLAY, BlendMode.SOFT_LIGHT,
+            BlendMode.HARD_LIGHT, BlendMode.PLUS, BlendMode.COLOR_DODGE, BlendMode.COLOR_BURN, BlendMode.DARKEN,
+            BlendMode.LIGHTEN, BlendMode.DIFFERENCE, BlendMode.EXCLUSION, BlendMode.HUE, BlendMode.SATURATION,
+            BlendMode.COLOR, BlendMode.LUMINOSITY)
+        fun modeName(m: BlendMode) = if (m == BlendMode.SRC_OVER) "Normal" else m.name.lowercase().replace('_', ' ')
+        Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxWidth().padding(8.dp), MaterialTheme.shapes.large) {
                 rev.let { _ ->
-                    draw.layers.indices.reversed().forEach { i ->
-                        val l = draw.layers[i]
-                        val name = (if (i == draw.current) "● " else "") + l.name
-                        val lock = if (l.locked) "Locked" else "Lock"
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(l.visible, { change { l.visible = it } })
-                            TextButton({ change { draw.current = i } }, Modifier.weight(1f)) { Text(name) }
-                            TextButton({ change { l.locked = !l.locked } }) { Text(lock) }
-                        }
-                    }
                     val l = draw.layers[draw.current]
-                    LabeledSlider("Opacity", l.opacity, 0f..1f) { change { l.opacity = it } }
-                    val modes = listOf(BlendMode.SRC_OVER, BlendMode.MULTIPLY, BlendMode.SCREEN, BlendMode.OVERLAY, BlendMode.SOFT_LIGHT,
-                        BlendMode.HARD_LIGHT, BlendMode.PLUS, BlendMode.COLOR_DODGE, BlendMode.COLOR_BURN, BlendMode.DARKEN,
-                        BlendMode.LIGHTEN, BlendMode.DIFFERENCE, BlendMode.EXCLUSION, BlendMode.HUE, BlendMode.SATURATION,
-                        BlendMode.COLOR, BlendMode.LUMINOSITY)
-                    val lockText = if (l.alphaLock) "Alpha lock: on" else "Alpha lock: off"
-                    val clipText = if (l.clip) "Clipping: on" else "Clipping: off"
-                    val mode = "Blend: " + if (l.mode == BlendMode.SRC_OVER) "NORMAL" else l.mode.name
-                    TextButton({ change { l.mode = modes[(modes.indexOf(l.mode) + 1) % modes.size] } }) { Text(mode) }
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        TextButton({ change { draw.addLayer() } }) { Text("Add") }
-                        TextButton({ change { draw.moveLayer(1) } }) { Text("Up") }
-                        TextButton({ change { draw.moveLayer(-1) } }) { Text("Down") }
-                        TextButton({ change { draw.deleteLayer() } }) { Text("Delete") }
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        TextButton({ change { draw.duplicateLayer() } }) { Text("Duplicate") }
-                        TextButton({ change { draw.mergeDown() } }) { Text("Merge down") }
-                        TextButton({ rename = l.name }) { Text("Rename") }
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        TextButton({ change { l.alphaLock = !l.alphaLock } }) { Text(lockText) }
-                        TextButton({ change { l.clip = !l.clip } }) { Text(clipText) }
+                    Column(Modifier.padding(12.dp)) {
+                        rename?.let { name ->
+                            AlertDialog(onDismissRequest = { rename = null }, title = { Text("Rename layer") },
+                                text = { OutlinedTextField(name, { rename = it }, singleLine = true) },
+                                confirmButton = { TextButton({ if (name.isNotBlank()) change { l.name = name }; rename = null }) { Text("OK") } })
+                        }
+                        Text("Layer", style = MaterialTheme.typography.titleMedium)
+                        Row(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
+                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                                draw.layers.indices.reversed().forEach { i ->
+                                    val row = draw.layers[i]
+                                    val thumb = remember(row, draw.edits, draw.frame) {
+                                        Bitmap.createScaledBitmap(row.cels[draw.frame], 64, 64, true).asImageBitmap()
+                                    }
+                                    val selected = i == draw.current
+                                    val eye = if (row.visible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff
+                                    val lock = if (row.locked) Icons.Filled.Lock else Icons.Filled.LockOpen
+                                    Row(Modifier.fillMaxWidth()
+                                        .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.Transparent)
+                                        .clickable { change { draw.current = i } }.padding(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Image(thumb, null, Modifier.size(48.dp).background(Color.White).border(1.dp, Color.Gray))
+                                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                            Text(row.name + if (row.clip) "  (clipped)" else "", maxLines = 1)
+                                            Text("${(row.opacity * 100).toInt()}%  ${modeName(row.mode)}", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        IconButton({ change { row.locked = !row.locked } }) { Icon(lock, "Lock") }
+                                        IconButton({ change { row.visible = !row.visible } }) { Icon(eye, "Visibility") }
+                                    }
+                                }
+                            }
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                Round(Icons.Filled.Add, "Add layer") { change { draw.addLayer() } }
+                                Round(Icons.Filled.ContentCopy, "Duplicate layer") { change { draw.duplicateLayer() } }
+                                Round(Icons.Filled.MergeType, "Merge down") { change { draw.mergeDown() } }
+                                Round(Icons.Filled.ArrowUpward, "Move up") { change { draw.moveLayer(1) } }
+                                Round(Icons.Filled.ArrowDownward, "Move down") { change { draw.moveLayer(-1) } }
+                                Round(Icons.Filled.Edit, "Rename") { rename = l.name }
+                                Round(Icons.Filled.Delete, "Delete layer") { change { draw.deleteLayer() } }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FilterChip(l.alphaLock, { change { l.alphaLock = !l.alphaLock } }, { Text("Alpha lock") })
+                            FilterChip(l.clip, { change { l.clip = !l.clip } }, { Text("Clipping") }, Modifier.padding(start = 6.dp))
+                            Box {
+                                TextButton({ modeMenu = true }) { Text(modeName(l.mode)) }
+                                DropdownMenu(modeMenu, { modeMenu = false }) {
+                                    modes.forEach { m -> DropdownMenuItem({ Text(modeName(m)) }, { change { l.mode = m }; modeMenu = false }) }
+                                }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Round(Icons.Filled.Remove, "Less opaque") { change { l.opacity = (l.opacity - 0.05f).coerceAtLeast(0f) } }
+                            Slider(l.opacity, { change { l.opacity = it } }, Modifier.weight(1f).padding(horizontal = 8.dp))
+                            Round(Icons.Filled.Add, "More opaque") { change { l.opacity = (l.opacity + 0.05f).coerceAtMost(1f) } }
+                            Text("${(l.opacity * 100).toInt()}%", Modifier.padding(start = 6.dp))
+                        }
+                        Row(Modifier.fillMaxWidth(), Arrangement.End) { TextButton(close) { Text("Done") } }
                     }
                 }
             }
-        })
+        }
     }
 
     @Composable

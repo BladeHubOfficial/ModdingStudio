@@ -56,7 +56,7 @@ private fun names(text: String, frames: Int): List<Frame> = text.split(",").flat
 private class Atlas(val sheet: Bitmap, val xml: String, val cells: List<Rect>, val frames: List<Frame>)
 
 private fun layout(draw: DrawView, cuts: List<Cut>, file: String, text: String, columns: Int,
-                   pad: Int, scale: Float, format: Int): Atlas {
+                   pad: Int, scale: Float, format: Int, template: List<String>): Atlas {
     val list = names(text, draw.frames)
     val unique = mutableListOf<Cut>()
     val slot = list.map { it.source }.distinct().associateWith { f ->
@@ -91,7 +91,7 @@ private fun layout(draw: DrawView, cuts: List<Cut>, file: String, text: String, 
                 " frameX=\"${-c.dx}\" frameY=\"${-c.dy}\" frameWidth=\"$full\" frameHeight=\"$full\"/>\n")
         }
         xml.append("</TextureAtlas>\n")
-    } else {
+    } else if (format == 1) {
         xml.append("<atlas image=\"$file.png\" width=\"$width\" height=\"$height\" fps=\"${draw.fps}\">\n")
         list.forEachIndexed { n, f ->
             val i = slot.getValue(f.source)
@@ -105,6 +105,21 @@ private fun layout(draw: DrawView, cuts: List<Cut>, file: String, text: String, 
             xml.append("  </animation>\n")
         }
         xml.append("</atlas>\n")
+    }
+    else {
+        fun fill(t: String) = t.replace("{image}", "$file.png").replace("{sheetW}", "$width").replace("{sheetH}", "$height")
+            .replace("{fps}", "${draw.fps}")
+        xml.setLength(0)
+        xml.append(fill(template[0])).append('\n')
+        list.forEachIndexed { n, f ->
+            val i = slot.getValue(f.source)
+            val c = unique[i]
+            xml.append(fill(template[1]).replace("{name}", f.name).replace("{anim}", f.anim).replace("{index}", "$n")
+                .replace("{x}", "${x(i)}").replace("{y}", "${y(i)}").replace("{w}", "${c.image.width}").replace("{h}", "${c.image.height}")
+                .replace("{offsetX}", "${c.dx}").replace("{offsetY}", "${c.dy}").replace("{frameX}", "${-c.dx}").replace("{frameY}", "${-c.dy}")
+                .replace("{frameW}", "$full").replace("{frameH}", "$full").replace("{duration}", "${1000 / draw.fps}")).append('\n')
+        }
+        xml.append(fill(template[2])).append('\n')
     }
     return Atlas(sheet, xml.toString(), cells, list)
 }
@@ -243,13 +258,16 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
     var trim by remember { mutableStateOf(true) }
     var pngs by remember { mutableStateOf(false) }
     var format by remember { mutableIntStateOf(0) }
+    var tHead by remember { mutableStateOf("<?xml version=\"1.0\"?>\n<atlas image=\"{image}\" width=\"{sheetW}\" height=\"{sheetH}\">") }
+    var tFrame by remember { mutableStateOf("  <sprite n=\"{name}\" x=\"{x}\" y=\"{y}\" w=\"{w}\" h=\"{h}\" pX=\"{offsetX}\" pY=\"{offsetY}\" oW=\"{frameW}\" oH=\"{frameH}\"/>") }
+    var tFoot by remember { mutableStateOf("</atlas>") }
     val safe = file.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.ifEmpty { "sprite" }
     val cuts = remember(scale, trim) {
         try { (0 until draw.frames).map { cut(draw.render(it), scale, trim) } } catch (e: OutOfMemoryError) { null }
     }
-    val atlas = remember(cuts, anims, columns, padding, scale, format, safe) {
+    val atlas = remember(cuts, anims, columns, padding, scale, format, safe, tHead, tFrame, tFoot) {
         runCatching { layout(draw, cuts ?: error("Not enough memory. Lower the scale."), safe, anims,
-            columns.toIntOrNull() ?: 0, (padding.toIntOrNull() ?: 0).coerceIn(0, 64), scale, format) }
+            columns.toIntOrNull() ?: 0, (padding.toIntOrNull() ?: 0).coerceIn(0, 64), scale, format, listOf(tHead, tFrame, tFoot)) }
     }
     val preview = remember(atlas) {
         atlas.getOrNull()?.let { a ->
@@ -306,7 +324,14 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
                 } else Text(atlas.exceptionOrNull()?.message ?: "No preview")
                 Row {
                     FilterChip(format == 0, { format = 0 }, { Text("Sparrow / Starling XML") }, Modifier.padding(end = 4.dp))
-                    FilterChip(format == 1, { format = 1 }, { Text("Generic XML") })
+                    FilterChip(format == 1, { format = 1 }, { Text("Generic XML") }, Modifier.padding(end = 4.dp))
+                    FilterChip(format == 2, { format = 2 }, { Text("Custom") })
+                }
+                if (format == 2) {
+                    Text("Placeholders: {image} {sheetW} {sheetH} {fps}, and per frame {name} {anim} {index} {x} {y} {w} {h} {offsetX} {offsetY} {frameX} {frameY} {frameW} {frameH} {duration}")
+                    OutlinedTextField(tHead, { tHead = it }, label = { Text("Start of file") })
+                    OutlinedTextField(tFrame, { tFrame = it }, label = { Text("One line per frame") })
+                    OutlinedTextField(tFoot, { tFoot = it }, label = { Text("End of file") })
                 }
                 OutlinedTextField(file, { file = it }, label = { Text("File name") })
                 OutlinedTextField(anims, { anims = it }, label = { Text("Animations, e.g. idle:1-4, singUP:5-8") })

@@ -51,7 +51,8 @@ fun saveBrush(p: SharedPreferences, b: Brush, s: BrushSettings) {
 // A sample stroke drawn from the settings. It approximates the real engine's look.
 @Composable
 fun StrokePreview(brush: Brush, s: BrushSettings, tip: Float, opacity: Float, color: Color, modifier: Modifier) {
-    val line = brush == Brush.PEN || brush == Brush.DIP || brush == Brush.MARKER || brush == Brush.FELT
+    val hard = brush == Brush.PEN || brush == Brush.DIP || brush == Brush.MARKER || brush == Brush.FELT
+    val line = hard && s.roundness >= 1f && s.sizeJitter == 0f && s.opacityJitter == 0f && s.scatter == 0f
     Canvas(modifier.background(Color.White)) {
         val rnd = kotlin.random.Random(7)
         val steps = 140
@@ -74,7 +75,7 @@ fun StrokePreview(brush: Brush, s: BrushSettings, tip: Float, opacity: Float, co
                 val alpha = (opacity * level).coerceIn(0f, 1f)
                 if (line) last?.let { drawLine(color, it, at, w, StrokeCap.Round, alpha = alpha) }
                 else rotate(s.angle, at) {
-                    drawOval(color, Offset(at.x - w / 2, at.y - w * s.roundness / 2), Size(w, w * s.roundness), alpha = alpha * 0.3f)
+                    drawOval(color, Offset(at.x - w / 2, at.y - w * s.roundness / 2), Size(w, w * s.roundness), alpha = alpha * (if (hard) 1f else 0.3f))
                 }
             }
             last = at
@@ -114,15 +115,16 @@ fun BrushDialog(brush: Brush, pick: (Brush) -> Unit, tip: Float, opacity: Float,
                             }
                         }
                         1 -> {
-                            Setting("Start thickness", s.startSize, 0f..2f, ::pct) { set(s.copy(startSize = it)) }
-                            Setting("End thickness", s.endSize, 0f..2f, ::pct) { set(s.copy(endSize = it)) }
-                            Setting("Start opacity", s.startOpacity, 0f..1f, ::pct) { set(s.copy(startOpacity = it)) }
-                            Setting("End opacity", s.endOpacity, 0f..1f, ::pct) { set(s.copy(endOpacity = it)) }
+                            Text("Thickness and opacity change over the start and end durations of each stroke.")
+                            Setting("Start thickness", s.startSize, 0f..2f, ::pct) { set(s.copy(startSize = it, startLength = if (s.startLength == 0f) 80f else s.startLength)) }
+                            Setting("End thickness", s.endSize, 0f..2f, ::pct) { set(s.copy(endSize = it, endLength = if (s.endLength == 0f) 80f else s.endLength)) }
+                            Setting("Start opacity", s.startOpacity, 0f..1f, ::pct) { set(s.copy(startOpacity = it, startLength = if (s.startLength == 0f) 80f else s.startLength)) }
+                            Setting("End opacity", s.endOpacity, 0f..1f, ::pct) { set(s.copy(endOpacity = it, endLength = if (s.endLength == 0f) 80f else s.endLength)) }
                             Setting("Start duration", s.startLength, 0f..300f, ::px) { set(s.copy(startLength = it)) }
                             Setting("End duration", s.endLength, 0f..300f, ::px) { set(s.copy(endLength = it)) }
                         }
                         2 -> {
-                            Text("Applies to pencil, crayon, chalk, airbrush and watercolor.")
+                            Text("Round tips are used when these are changed.")
                             Setting("Roundness", s.roundness, 0.1f..1f, ::pct) { set(s.copy(roundness = it)) }
                             Setting("Angle", s.angle, 0f..180f, { "${it.toInt()}°" }) { set(s.copy(angle = it)) }
                         }

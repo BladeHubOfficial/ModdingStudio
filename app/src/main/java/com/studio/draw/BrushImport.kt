@@ -11,7 +11,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.zip.Inflater
 
-data class Preset(val name: String, val base: Brush, val size: Float, val alpha: Float, val settings: BrushSettings)
+data class Preset(val name: String, val base: Brush, val size: Float, val alpha: Float, val settings: BrushSettings, val note: String = "")
 
 fun loadPresets(p: SharedPreferences): List<Preset> = JSONArray(p.getString("custom2", "[]")).let { a ->
     List(a.length()) { i ->
@@ -58,6 +58,12 @@ fun importQr(image: Bitmap): Preset {
     val length = data.getShort(0xC4).toInt() and 0xFFFF
     val name = if (length in 1..64 && 0xC6 + length <= data.capacity()) String(data.array(), 0xC6, length) else "ibis brush"
     val minimum = data.getFloat(0x98).let { if (it > 0f && it <= size) it / size else 0.1f }
+    val ratio = data.getFloat(0x1C)
+    val start = if (ratio in 0.01f..0.99f) ratio else 1f
+    val low = minimum.coerceIn(0.05f, 1f)
+    val note = "size ${size.toInt()} px, opacity ${(alpha * 100).toInt()}%, minimum size ${(low * 100).toInt()}%" +
+        (if (start < 1f) ", start thickness ${(start * 100).toInt()}%" else "") +
+        ". Textures, brush shape and pressure curves can't be read from ibisPaint codes yet."
     return Preset(name, Brush.PEN, size.coerceIn(1f, 200f), alpha.coerceIn(0.05f, 1f),
-        BrushSettings(minSize = minimum.coerceIn(0.05f, 1f)))
+        BrushSettings(startSize = start, startLength = if (start < 1f) 80f else 0f, minSize = low), note)
 }

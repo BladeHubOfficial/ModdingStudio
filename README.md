@@ -1,10 +1,10 @@
-# ModdingStudio 0.11 (Phase 11, not yet compiled or tested)
+# ModdingStudio 0.13 (Phase 13, not yet compiled or tested)
 
 ## Build from a phone
 1. Create a GitHub repository with a README and open a Codespace on it.
-2. Upload ModdingStudio-Phase11.zip into the Codespace, then run:
-   unzip -o ModdingStudio-Phase11.zip && rm ModdingStudio-Phase11.zip && git add -A && git commit -m "Phase 11" && git push
-3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase11-apk.
+2. Upload ModdingStudio-Phase13.zip into the Codespace, then run:
+   unzip -o ModdingStudio-Phase13.zip && rm ModdingStudio-Phase13.zip && git add -A && git commit -m "Phase 13" && git push
+3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase13-apk.
 4. Unzip it and install app-debug.apk.
 
 ## Build on a computer
@@ -45,6 +45,11 @@ Phase 10: animated GIF and MP4 export (uses the Scale setting, white background 
 Phase 11: live sprite sheet preview with frame boxes, Sparrow and generic XML, light theme, blur filters,
 audio playback with the timeline.
 
+Phase 12: ibisPaint-style tool popup, layer panel and exit menu; brush settings work on all brushes;
+QR import reads more fields and reports them; import sprite sheets with XML, images (sliced), GIF, MP4, ZIP.
+
+Phase 13: magic wand, radial symmetry, reference image, copy/paste frame, RGB sliders and color history,
+custom XML templates.
+
 ## Not built yet
-Rulers, polygon and curve tools, layer masks and folders, canvas size and resolution, vector layers,
-camera, symbols, shape tweens.
+Rulers, polygon and curve tools, layer masks and folders, canvas size, vector layers, camera, symbols, shape tweens.

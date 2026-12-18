@@ -1,6 +1,12 @@
 package com.studio.draw
 
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -63,7 +69,7 @@ fun Home(light: Boolean, toggle: () -> Unit, openGallery: () -> Unit) {
         Arrangement.Center, Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(160.dp))
         Text("ModdingStudio", style = MaterialTheme.typography.headlineLarge, color = Color.White)
-        Text("Version 0.11", color = Color.White)
+        Text("Version 0.13", color = Color.White)
         Spacer(Modifier.height(56.dp))
         Circle(Icons.Filled.Brush, "My Gallery", openGallery)
         TextButton(toggle) { Text(if (light) "Switch to dark theme" else "Switch to light theme", color = Color.White) }
@@ -78,6 +84,14 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    var importName by remember { mutableStateOf("Imported") }
+    var cols by remember { mutableStateOf("1") }
+    var rows by remember { mutableStateOf("1") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { list ->
+        if (list.isNotEmpty()) { pending = list; importName = "Imported" }
+    }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(back) { Text("Back") }
@@ -102,6 +116,7 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
         val p = selected
         Row(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceBetween) {
             IconButton({ text = "Untitled ${projects.size + 1}"; dialog = "new" }) { Icon(Icons.Filled.Add, "New project") }
+            IconButton({ picker.launch(arrayOf("*/*")) }) { Icon(Icons.Filled.FolderOpen, "Import files") }
             IconButton({ dialog = "info" }, enabled = p != null) { Icon(Icons.Filled.Info, "Details") }
             IconButton({ p?.let { open(it, true) } }, enabled = p != null) { Icon(Icons.Filled.PlayArrow, "Play animation") }
             Box {
@@ -120,6 +135,36 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
             TextButton({ p?.let { open(it, false) } }, enabled = p != null) { Text("Edit") }
         }
     }
+    if (pending.isNotEmpty()) AlertDialog(onDismissRequest = { pending = emptyList() }, title = { Text("Import") },
+        text = {
+            Column {
+                Text("Works with images, sprite sheets with a Sparrow/Starling XML (select both files), GIFs, videos, and ZIPs of a sheet and XML. Adobe Animate and ibisPaint project files can't be opened; export a sprite sheet, PNGs, GIF or MP4 from them instead.")
+                OutlinedTextField(importName, { importName = it }, label = { Text("Project name") }, singleLine = true)
+                Text("Slice a single image into frames:")
+                Row {
+                    OutlinedTextField(cols, { cols = it }, Modifier.weight(1f).padding(end = 4.dp), label = { Text("Columns") }, singleLine = true)
+                    OutlinedTextField(rows, { rows = it }, Modifier.weight(1f), label = { Text("Rows") }, singleLine = true)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                val list = pending
+                val name = importName
+                val c = cols.toIntOrNull() ?: 1
+                val r = rows.toIntOrNull() ?: 1
+                pending = emptyList()
+                val handler = Handler(Looper.getMainLooper())
+                Toast.makeText(context, "Importing…", Toast.LENGTH_SHORT).show()
+                Thread {
+                    val message = try { "Imported ${Importer.run(context, files, list, name, c, r)} frames" }
+                    catch (e: Exception) { e.message ?: "Import failed" }
+                    catch (e: OutOfMemoryError) { "Not enough memory for that file" }
+                    handler.post { version++; Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
+                }.start()
+            }) { Text("Import") }
+        },
+        dismissButton = { TextButton({ pending = emptyList() }) { Text("Cancel") } })
     if (dialog != "") AlertDialog(onDismissRequest = { dialog = "" },
         title = { Text(mapOf("new" to "New project", "rename" to "Rename", "delete" to "Delete project?", "info" to "Details")[dialog].orEmpty()) },
         text = {
