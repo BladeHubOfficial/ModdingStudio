@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
     private var gallery by mutableStateOf(false)
     private var light by mutableStateOf(false)
 
-    private fun setLight(v: Boolean) {
+    private fun chooseTheme(v: Boolean) {
         light = v
         getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("light", v).apply()
     }
@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
             when {
                 open != null -> key(open) { Studio() }
                 gallery -> Gallery(filesDir, { gallery = false }, ::openProject)
-                else -> Home(light, { setLight(!light) }) { gallery = true }
+                else -> Home(light, { chooseTheme(!light) }) { gallery = true }
             }
         } } }
     }
@@ -177,7 +177,7 @@ class MainActivity : ComponentActivity() {
                                 "Import image…" to { importer.launch("image/*") },
                                 (if (grid) "Grid: on" else "Grid: off") to { grid = !grid },
                                 "Flip canvas view" to { draw.flipView() },
-                                (if (light) "Theme: light" else "Theme: dark") to { setLight(!light) },
+                                (if (light) "Theme: light" else "Theme: dark") to { chooseTheme(!light) },
                                 "Blur layer (small)" to { draw.blur(4) },
                                 "Blur layer (large)" to { draw.blur(14) },
                                 "Brightness +" to { draw.filter(brightness(30f)) },
