@@ -13,41 +13,52 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.StringReader
 import java.util.zip.ZipInputStream
+import kotlin.math.max
 import kotlin.math.min
 
 // Turns outside files into a new project: images, sprite sheets (with Sparrow XML), GIFs, videos and ZIPs.
 object Importer {
-    private var SIZE = 1024
+    private const val MAX = 2048
     private const val LIMIT = 80
 
     private class Sink(val dir: File) {
         val ids = mutableListOf<String>()
         var thumb: Bitmap? = null
-        fun add(b: Bitmap) {
+        var maxW = 1
+        var maxH = 1
+        fun add(src: Bitmap) {
             if (ids.size >= LIMIT) return
+            val k = min(1f, MAX / max(src.width, src.height).toFloat())
+            val b = if (k < 1f) Bitmap.createScaledBitmap(src, (src.width * k).toInt().coerceAtLeast(1), (src.height * k).toInt().coerceAtLeast(1), true) else src
             val id = "f${ids.size}"
             File(dir, "$id.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            if (ids.isEmpty()) thumb = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).also {
-                Canvas(it).apply { drawColor(Color.WHITE); drawBitmap(Bitmap.createScaledBitmap(b, 256, 256, true), 0f, 0f, null) }
+            maxW = max(maxW, b.width)
+            maxH = max(maxH, b.height)
+            if (ids.isEmpty()) thumb = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).also { t ->
+                val s = 256f / max(b.width, b.height)
+                Canvas(t).apply {
+                    drawColor(Color.WHITE)
+                    translate((256 - b.width * s) / 2f, (256 - b.height * s) / 2f)
+                    scale(s, s)
+                    drawBitmap(b, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+                }
             }
             ids.add(id)
-            b.recycle()
+            if (b !== src) b.recycle()
+            src.recycle()
         }
     }
 
+    // Frames keep their own pixels: no scaling, so imported art stays sharp.
     private fun framed(w: Int, h: Int, draw: (Canvas, Paint) -> Unit): Bitmap {
-        val s = min(SIZE.toFloat() / w, SIZE.toFloat() / h).coerceAtMost(4f)
-        val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        canvas.translate((SIZE - w * s) / 2f, (SIZE - h * s) / 2f)
-        canvas.scale(s, s)
-        draw(canvas, Paint().apply { isFilterBitmap = s < 1f })
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        draw(Canvas(out), Paint())
         return out
     }
 
-    fun run(context: Context, files: File, uris: List<Uri>, name: String, cols: Int, rows: Int, side: Int = 1024): Int {
-        SIZE = side
-        val project = Projects.create(files, name.ifBlank { "Imported" }, side)
+    fun run(context: Context, files: File, uris: List<Uri>, name: String, cols: Int, rows: Int): Int {
+        val fps = context.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("fps", 12)
+        val project = Projects.create(files, name.ifBlank { "Imported" })
         val doc = File(project, "doc").apply { mkdirs() }
         val sink = Sink(doc)
         try {
@@ -91,9 +102,10 @@ object Importer {
             require(sink.ids.isNotEmpty()) { "Nothing could be imported from those files" }
             val layer = JSONObject().put("name", "Layer 1").put("visible", true).put("locked", false).put("opacity", 1.0)
                 .put("mode", "SRC_OVER").put("alphaLock", false).put("clip", false).put("cels", JSONArray(sink.ids))
-            File(doc, "anim.json").writeText(JSONObject().put("frames", sink.ids.size).put("fps", 12).put("size", side)
+            File(doc, "anim.json").writeText(JSONObject().put("frames", sink.ids.size).put("fps", fps).put("width", sink.maxW).put("height", sink.maxH).put("size", max(sink.maxW, sink.maxH))
                 .put("layers", JSONArray().put(layer)).toString())
             sink.thumb?.let { t -> File(project, "thumb.png").outputStream().use { t.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            File(project, "size.txt").writeText("${sink.maxW} ${sink.maxH}")
             return sink.ids.size
         } catch (e: Throwable) {
             project.deleteRecursively()

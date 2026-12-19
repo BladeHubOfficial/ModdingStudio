@@ -29,14 +29,15 @@ import kotlin.math.*
 private class Cut(val image: Bitmap, val dx: Int, val dy: Int)
 
 private fun cut(source: Bitmap, scale: Float, trim: Boolean): Cut {
-    val size = (source.width * scale).toInt()
-    val b = if (size == source.width) source else Bitmap.createScaledBitmap(source, size, size, true)
+    val w = (source.width * scale).toInt().coerceAtLeast(1)
+    val h = (source.height * scale).toInt().coerceAtLeast(1)
+    val b = if (w == source.width && h == source.height) source else Bitmap.createScaledBitmap(source, w, h, true)
     if (!trim) return Cut(b, 0, 0)
-    val px = IntArray(size * size)
-    b.getPixels(px, 0, size, 0, 0, size, size)
-    var l = size; var t = size; var r = -1; var u = -1
+    val px = IntArray(w * h)
+    b.getPixels(px, 0, w, 0, 0, w, h)
+    var l = w; var t = h; var r = -1; var u = -1
     for (i in px.indices) if (px[i] ushr 24 != 0) {
-        l = min(l, i % size); r = max(r, i % size); t = min(t, i / size); u = max(u, i / size)
+        l = min(l, i % w); r = max(r, i % w); t = min(t, i / w); u = max(u, i / w)
     }
     return if (r < 0) Cut(Bitmap.createBitmap(b, 0, 0, 1, 1), 0, 0)
     else Cut(Bitmap.createBitmap(b, l, t, r - l + 1, u - t + 1), l, t)
@@ -80,7 +81,8 @@ private fun layout(draw: DrawView, cuts: List<Cut>, file: String, text: String, 
         canvas.drawBitmap(c.image, x(i).toFloat(), y(i).toFloat(), null)
         Rect(x(i), y(i), x(i) + c.image.width, y(i) + c.image.height)
     }
-    val full = (draw.side * scale).toInt()
+    val fullW = (draw.cw * scale).toInt()
+    val fullH = (draw.ch * scale).toInt()
     val xml = StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
     if (format == 0) {
         xml.append("<TextureAtlas imagePath=\"$file.png\">\n")
@@ -88,7 +90,7 @@ private fun layout(draw: DrawView, cuts: List<Cut>, file: String, text: String, 
             val i = slot.getValue(f.source)
             val c = unique[i]
             xml.append("  <SubTexture name=\"${f.name}\" x=\"${x(i)}\" y=\"${y(i)}\" width=\"${c.image.width}\" height=\"${c.image.height}\"" +
-                " frameX=\"${-c.dx}\" frameY=\"${-c.dy}\" frameWidth=\"$full\" frameHeight=\"$full\"/>\n")
+                " frameX=\"${-c.dx}\" frameY=\"${-c.dy}\" frameWidth=\"$fullW\" frameHeight=\"$fullH\"/>\n")
         }
         xml.append("</TextureAtlas>\n")
     } else if (format == 1) {
@@ -97,7 +99,7 @@ private fun layout(draw: DrawView, cuts: List<Cut>, file: String, text: String, 
             val i = slot.getValue(f.source)
             val c = unique[i]
             xml.append("  <sprite name=\"${f.name}\" index=\"$n\" x=\"${x(i)}\" y=\"${y(i)}\" w=\"${c.image.width}\" h=\"${c.image.height}\"" +
-                " offsetX=\"${c.dx}\" offsetY=\"${c.dy}\" originalWidth=\"$full\" originalHeight=\"$full\" duration=\"${1000 / draw.fps}\"/>\n")
+                " offsetX=\"${c.dx}\" offsetY=\"${c.dy}\" originalWidth=\"$fullW\" originalHeight=\"$fullH\" duration=\"${1000 / draw.fps}\"/>\n")
         }
         list.map { it.anim }.distinct().forEach { anim ->
             xml.append("  <animation name=\"$anim\" fps=\"${draw.fps}\">\n")
@@ -117,7 +119,7 @@ private fun layout(draw: DrawView, cuts: List<Cut>, file: String, text: String, 
             xml.append(fill(template[1]).replace("{name}", f.name).replace("{anim}", f.anim).replace("{index}", "$n")
                 .replace("{x}", "${x(i)}").replace("{y}", "${y(i)}").replace("{w}", "${c.image.width}").replace("{h}", "${c.image.height}")
                 .replace("{offsetX}", "${c.dx}").replace("{offsetY}", "${c.dy}").replace("{frameX}", "${-c.dx}").replace("{frameY}", "${-c.dy}")
-                .replace("{frameW}", "$full").replace("{frameH}", "$full").replace("{duration}", "${1000 / draw.fps}")).append('\n')
+                .replace("{frameW}", "$fullW").replace("{frameH}", "$fullH").replace("{duration}", "${1000 / draw.fps}")).append('\n')
         }
         xml.append(fill(template[2])).append('\n')
     }
@@ -290,8 +292,9 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
         if (uri == null) return
         val frames = (0 until draw.frames).map { f ->
             val b = draw.render(f)
-            val side = (b.width * scale).toInt() / 2 * 2
-            if (side == b.width) b else Bitmap.createScaledBitmap(b, side, side, true)
+            val tw = ((b.width * scale).toInt() / 2 * 2).coerceAtLeast(2)
+            val th = ((b.height * scale).toInt() / 2 * 2).coerceAtLeast(2)
+            if (tw == b.width && th == b.height) b else Bitmap.createScaledBitmap(b, tw, th, true)
         }
         val fps = draw.fps
         val handler = android.os.Handler(android.os.Looper.getMainLooper())

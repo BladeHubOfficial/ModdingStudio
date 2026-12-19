@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.studio.draw"
     compileSdk = 35
-    defaultConfig { applicationId = "com.moddingstudio.app"; minSdk = 29; targetSdk = 35; versionCode = 15; versionName = "0.14" }
+    defaultConfig { applicationId = "com.moddingstudio.app"; minSdk = 29; targetSdk = 35; versionCode = 16; versionName = "0.15" }
     val key = rootProject.file("debug.keystore")
     if (key.exists()) signingConfigs.getByName("debug") {
         storeFile = key; storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"

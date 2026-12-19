@@ -1,6 +1,7 @@
 package com.studio.draw
 
 import android.graphics.Bitmap
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import android.graphics.ColorMatrix
@@ -45,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var draw: DrawView
     private var project by mutableStateOf<File?>(null)
     private var gallery by mutableStateOf(false)
+    private var settingsOpen by mutableStateOf(false)
     private var light by mutableStateOf(false)
 
     private fun chooseTheme(v: Boolean) {
@@ -53,7 +55,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openProject(dir: File, play: Boolean) {
-        draw = DrawView(this, dir, Projects.sizeOf(dir))
+        val (w, h) = Projects.dims(dir)
+        draw = DrawView(this, dir, w, h, getSharedPreferences("ui", MODE_PRIVATE).getInt("fps", 12))
         if (play) draw.play()
         project = dir
     }
@@ -72,12 +75,13 @@ class MainActivity : ComponentActivity() {
                 surfaceVariant = Color(0xFFD6D6D6), onSurface = Color(0xFF1A1A1A), background = Color(0xFFF1F1F1))
         else darkColorScheme(primary = Color(0xFFBCAFFF), onPrimary = Color(0xFF091A4F),
             surface = Color(0xFF0E1530), surfaceVariant = Color(0xFF1C2650))) { Surface(Modifier.fillMaxSize()) {
+            if (settingsOpen) SettingsDialog { settingsOpen = false }
             val open = project
             BackHandler(open != null || gallery) { if (open != null) closeProject() else gallery = false }
             when {
                 open != null -> key(open) { Studio() }
                 gallery -> Gallery(filesDir, { gallery = false }, ::openProject)
-                else -> Home(light, { chooseTheme(!light) }) { gallery = true }
+                else -> Home(light, { chooseTheme(!light) }, { settingsOpen = true }) { gallery = true }
             }
         } } }
     }
@@ -169,8 +173,19 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, if (ok) "PNG exported" else "Export failed. Try another folder.", Toast.LENGTH_SHORT).show()
             }
         }
+        var topH by remember { mutableIntStateOf(0) }
+        var bottomH by remember { mutableIntStateOf(0) }
+        val bar = MaterialTheme.colorScheme.surface.copy(alpha = 0.4f)
         version.let { _ ->
-            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    AndroidView({ draw }, Modifier.fillMaxSize()) {
+                        it.setPads(topH, bottomH)
+                        it.settings = settings; it.mirror = mirror; it.radial = radial; it.grid = grid;
+                        it.backdrop = if (light) android.graphics.Color.rgb(192, 192, 192) else android.graphics.Color.rgb(38, 40, 46); if (tool != Tool.BOX && tool != Tool.LASSO && tool != Tool.WAND) it.place(); it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
+                        it.onPick = { c -> color = Color(c); tool = Tool.BRUSH }
+                    }
+                Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(bar).blockTouches()
+                    .onGloballyPositioned { topH = it.size.height }) {
                 Row(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceBetween) {
                     Round(Icons.AutoMirrored.Filled.Undo, "Undo") { draw.undo() }
                     Round(Icons.AutoMirrored.Filled.Redo, "Redo") { draw.redo() }
@@ -178,17 +193,13 @@ class MainActivity : ComponentActivity() {
                     Round(Icons.Filled.FileDownload, "Export") { draw.place(); exporting = true }
                     Round(Icons.Filled.Shield, "AntiCrash Undo") { rescue = true }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-                    AndroidView({ draw }, Modifier.fillMaxSize()) {
-                        it.settings = settings; it.mirror = mirror; it.radial = radial; it.grid = grid;
-                        it.backdrop = if (light) android.graphics.Color.rgb(192, 192, 192) else android.graphics.Color.rgb(38, 40, 46); if (tool != Tool.BOX && tool != Tool.LASSO && tool != Tool.WAND) it.place(); it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
-                        it.onPick = { c -> color = Color(c); tool = Tool.BRUSH }
-                    }
-                    if (panels) Column(Modifier.align(Alignment.BottomCenter)) {
+                }
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(bar).blockTouches()
+                    .onGloballyPositioned { bottomH = it.size.height }) {
+                    if (panels) Column {
                         Stepper("%.0f".format(size), size, 1f..200f, 1f) { size = it }
                         Stepper("%.0f".format(alpha * 100), alpha, 0.05f..1f, 0.01f) { alpha = it }
                     }
-                }
                 if (draw.selecting) Row(Modifier.horizontalScroll(rememberScrollState())) {
                     TextButton({ draw.place() }) { Text("Apply") }
                     TextButton({ draw.cancelSelection() }) { Text("Cancel") }
@@ -283,6 +294,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                }
             }
         }
         if (picking) ColorDialog(color, { color = it }) { picking = false }
@@ -368,7 +380,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Round(icon: ImageVector, label: String, on: Boolean = false, click: () -> Unit) {
         val colors = MaterialTheme.colorScheme
-        IconButton(click, Modifier.size(44.dp).background(if (on) colors.primary else colors.surfaceVariant, CircleShape)) {
+        IconButton(click, Modifier.size(44.dp).background(if (on) colors.primary.copy(alpha = 0.9f) else colors.surfaceVariant.copy(alpha = 0.75f), CircleShape)) {
             Icon(icon, label, tint = if (on) colors.onPrimary else colors.onSurface)
         }
     }
@@ -407,7 +419,7 @@ class MainActivity : ComponentActivity() {
             "Paste frame" to { draw.pasteFrame() },
             "Motion tween…" to { tweening = true },
         )) { clipSettings = false }
-        Column(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp)) {
+        Column(Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)).padding(4.dp)) {
             Text("${frame + 1}/$frames", style = MaterialTheme.typography.labelSmall)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(Modifier.weight(1f)) {
@@ -555,6 +567,25 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun SettingsDialog(close: () -> Unit) {
+        val prefs = remember { getSharedPreferences("ui", MODE_PRIVATE) }
+        var fps by remember { mutableIntStateOf(prefs.getInt("fps", 12)) }
+        AlertDialog(onDismissRequest = close, title = { Text("Settings") }, confirmButton = { TextButton(close) { Text("Done") } },
+            text = {
+                Column {
+                    Text("Default project FPS")
+                    Stepper("$fps", fps.toFloat(), 1f..60f, 1f) { fps = it.toInt(); prefs.edit().putInt("fps", fps).apply() }
+                    Text("New and imported projects start at this speed. Existing projects keep their own.", style = MaterialTheme.typography.labelSmall)
+                    Text("Theme", Modifier.padding(top = 12.dp))
+                    Row {
+                        FilterChip(!light, { chooseTheme(false) }, { Text("Dark") })
+                        FilterChip(light, { chooseTheme(true) }, { Text("Light") }, Modifier.padding(start = 6.dp))
+                    }
+                }
+            })
+    }
+
+    @Composable
     private fun Tile(icon: ImageVector, label: String, click: () -> Unit) {
         Column(Modifier.width(120.dp).clickable(onClick = click).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(icon, null, Modifier.size(32.dp))
@@ -599,7 +630,9 @@ class MainActivity : ComponentActivity() {
                                 draw.layers.indices.reversed().forEach { i ->
                                     val row = draw.layers[i]
                                     val thumb = remember(row, draw.edits, draw.frame) {
-                                        Bitmap.createScaledBitmap(row.cels[draw.frame], 64, 64, true).asImageBitmap()
+                                        val m = maxOf(draw.cw, draw.ch)
+                                        Bitmap.createScaledBitmap(Bitmap.createBitmap(row.cels[draw.frame], 0, 0, draw.cw, draw.ch),
+                                            (64 * draw.cw / m).coerceAtLeast(1), (64 * draw.ch / m).coerceAtLeast(1), true).asImageBitmap()
                                     }
                                     val selected = i == draw.current
                                     val eye = if (row.visible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff
@@ -658,4 +691,9 @@ class MainActivity : ComponentActivity() {
             Slider(value, set, valueRange = range)
         }
     }
+}
+
+// Bars are see-through, but touches on them must not start strokes on the canvas underneath.
+private fun Modifier.blockTouches() = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
 }

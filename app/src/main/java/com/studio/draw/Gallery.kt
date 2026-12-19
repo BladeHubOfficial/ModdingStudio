@@ -40,12 +40,22 @@ object Projects {
 
     fun frames(p: File) = runCatching { JSONObject(File(p, "doc/anim.json").readText()).getInt("frames") }.getOrDefault(1)
 
-    fun sizeOf(p: File): Int = runCatching { File(p, "size.txt").readText().trim().toInt() }.getOrNull()
-        ?: runCatching { JSONObject(File(p, "doc/anim.json").readText()).getInt("size") }.getOrNull() ?: 1024
+    fun dims(p: File): Pair<Int, Int> {
+        runCatching {
+            val t = File(p, "size.txt").readText().trim().split(" ").map { it.toInt() }
+            return t[0] to t.getOrElse(1) { t[0] }
+        }
+        runCatching {
+            val j = JSONObject(File(p, "doc/anim.json").readText())
+            val w = j.optInt("width", j.getInt("size"))
+            return w to j.optInt("height", w)
+        }
+        return 1024 to 1024
+    }
 
-    fun create(files: File, name: String, side: Int = 1024): File {
+    fun create(files: File, name: String, w: Int = 1024, h: Int = 1024): File {
         val p = File(files, "projects/${System.currentTimeMillis()}").apply { mkdirs() }
-        File(p, "size.txt").writeText("$side")
+        File(p, "size.txt").writeText("$w $h")
         rename(p, name)
         return p
     }
@@ -70,7 +80,7 @@ private fun Circle(icon: ImageVector, label: String, click: () -> Unit) {
 }
 
 @Composable
-fun Home(light: Boolean, toggle: () -> Unit, openGallery: () -> Unit) {
+fun Home(light: Boolean, toggle: () -> Unit, openSettings: () -> Unit, openGallery: () -> Unit) {
     Column(Modifier.fillMaxSize().background(if (light) Color(0xFF2A5080) else Color(0xFF091A4F)).safeDrawingPadding(),
         Arrangement.Center, Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(160.dp))
@@ -78,6 +88,7 @@ fun Home(light: Boolean, toggle: () -> Unit, openGallery: () -> Unit) {
         Text("Version 0.14", color = Color.White)
         Spacer(Modifier.height(56.dp))
         Circle(Icons.Filled.Brush, "My Gallery", openGallery)
+        TextButton(openSettings) { Text("Settings", color = Color.White) }
         TextButton(toggle) { Text(if (light) "Switch to dark theme" else "Switch to light theme", color = Color.White) }
     }
 }
@@ -134,7 +145,7 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
                     DropdownMenuItem({ Text("Rename") }, { menu = false; text = Projects.name(p!!); dialog = "rename" })
                     DropdownMenuItem({ Text("Duplicate") }, {
                         menu = false
-                        val copy = Projects.create(files, Projects.name(p!!) + " copy", Projects.sizeOf(p))
+                        val copy = Projects.dims(p!!).let { d -> Projects.create(files, Projects.name(p) + " copy", d.first, d.second) }
                         listOf("doc", "thumb.png", "size.txt").forEach { File(p, it).let { f -> if (f.exists()) f.copyRecursively(File(copy, it), true) } }
                         version++
                     })
@@ -144,9 +155,9 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
             TextButton({ p?.let { open(it, false) } }, enabled = p != null) { Text("Edit") }
         }
     }
-    if (newMenu) NewProjectDialog({ side ->
+    if (newMenu) NewProjectDialog({ w, h ->
         newMenu = false
-        open(Projects.create(files, "Untitled ${projects.size + 1}", side), false)
+        open(Projects.create(files, "Untitled ${projects.size + 1}", w, h), false)
     }, { newMenu = false; chooser = true }) { newMenu = false }
     if (chooser) AlertDialog(onDismissRequest = { chooser = false }, title = { Text("Import") },
         confirmButton = { TextButton({ chooser = false }) { Text("Cancel") } },
@@ -198,7 +209,7 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
             val p = selected
             if (dialog == "new" || dialog == "rename") OutlinedTextField(text, { text = it }, label = { Text("Name") })
             else if (p != null) Text(if (dialog == "delete") "${Projects.name(p)} will be permanently deleted."
-                else "${Projects.name(p)}\n${Projects.sizeOf(p)} x ${Projects.sizeOf(p)}, ${Projects.frames(p)} frames\nChanged ${java.util.Date(p.lastModified())}")
+                else "${Projects.name(p)}\n${Projects.dims(p).first} x ${Projects.dims(p).second}, ${Projects.frames(p)} frames\nChanged ${java.util.Date(p.lastModified())}")
         },
         confirmButton = {
             TextButton({
@@ -214,8 +225,9 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
 }
 
 @Composable
-fun NewProjectDialog(create: (Int) -> Unit, onImport: () -> Unit, close: () -> Unit) {
-    var custom by remember { mutableStateOf("1024") }
+fun NewProjectDialog(create: (Int, Int) -> Unit, onImport: () -> Unit, close: () -> Unit) {
+    var w by remember { mutableStateOf("1024") }
+    var h by remember { mutableStateOf("1024") }
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth().padding(8.dp), MaterialTheme.shapes.large) {
             Column(Modifier.padding(8.dp)) {
@@ -223,7 +235,7 @@ fun NewProjectDialog(create: (Int) -> Unit, onImport: () -> Unit, close: () -> U
                     Text("New", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleLarge)
                     IconButton(close) { Icon(Icons.Filled.Close, "Close") }
                 }
-                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+                Column(Modifier.heightIn(max = 540.dp).verticalScroll(rememberScrollState())) {
                     Row(Modifier.fillMaxWidth().clickable(onClick = onImport).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.FolderOpen, null)
                         Column(Modifier.padding(start = 16.dp)) {
@@ -236,17 +248,25 @@ fun NewProjectDialog(create: (Int) -> Unit, onImport: () -> Unit, close: () -> U
                     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Crop, null)
                         Text("Custom", Modifier.weight(1f).padding(start = 16.dp))
-                        OutlinedTextField(custom, { custom = it.filter { c -> c.isDigit() }.take(4) }, Modifier.width(100.dp), singleLine = true)
-                        TextButton({ create((custom.toIntOrNull() ?: 1024).coerceIn(128, 1536)) }) { Text("Create") }
+                        OutlinedTextField(w, { w = it.filter { c -> c.isDigit() }.take(4) }, Modifier.width(78.dp), singleLine = true)
+                        Text(" x ")
+                        OutlinedTextField(h, { h = it.filter { c -> c.isDigit() }.take(4) }, Modifier.width(78.dp), singleLine = true)
                     }
-                    listOf("Sprite" to 256, "Sprite" to 512, "SD" to 768, "Standard" to 1024, "HD" to 1280, "Large" to 1536).forEach { (label, side) ->
-                        Row(Modifier.fillMaxWidth().clickable { create(side) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.CropSquare, null)
-                            Text("1 : 1 ($label)", Modifier.weight(1f).padding(start = 16.dp))
-                            Text("$side x $side")
+                    Row(Modifier.fillMaxWidth(), Arrangement.End) {
+                        TextButton({ create((w.toIntOrNull() ?: 1024).coerceIn(32, 2048), (h.toIntOrNull() ?: 1024).coerceIn(32, 2048)) }) { Text("Create custom size") }
+                    }
+                    listOf(
+                        Triple("1 : 1 (Sprite)", 256, 256), Triple("1 : 1 (Sprite)", 512, 512), Triple("1 : 1 (Standard)", 1024, 1024),
+                        Triple("3 : 4 (SD)", 768, 1024), Triple("9 : 16 (SD)", 720, 1280), Triple("16 : 9 (SD)", 1280, 720),
+                        Triple("Chat stamp", 370, 320), Triple("X header", 1500, 500), Triple("Vertical", 690, 2048),
+                    ).forEach { (label, pw, ph) ->
+                        Row(Modifier.fillMaxWidth().clickable { create(pw, ph) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (pw == ph) Icons.Filled.CropSquare else if (ph > pw) Icons.Filled.CropPortrait else Icons.Filled.CropLandscape, null)
+                            Text(label, Modifier.weight(1f).padding(start = 16.dp))
+                            Text("$pw x $ph")
                         }
                     }
-                    Text("Canvases are square for now. Larger sizes allow fewer frames.", Modifier.padding(14.dp),
+                    Text("Up to 2048 px per side. Larger canvases allow fewer frames.", Modifier.padding(14.dp),
                         style = MaterialTheme.typography.labelSmall)
                 }
             }
