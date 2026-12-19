@@ -1,10 +1,10 @@
-# ModdingStudio 0.15 (Phase 15, not yet compiled or tested)
+# ModdingStudio 0.18 (Phase 18, not yet compiled or tested)
 
 ## Build from a phone
 1. Create a GitHub repository with a README and open a Codespace on it.
-2. Upload ModdingStudio-Phase15.zip into the Codespace, then run:
-   unzip -o ModdingStudio-Phase15.zip && rm ModdingStudio-Phase15.zip && git add -A && git commit -m "Phase 15" && git push
-3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase15-apk.
+2. Upload ModdingStudio-Phase18.zip into the Codespace, then run:
+   unzip -o ModdingStudio-Phase18.zip && rm ModdingStudio-Phase18.zip && git add -A && git commit -m "Phase 18" && git push
+3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase18-apk.
 4. Unzip it and install app-debug.apk.
 
 ## Build on a computer
@@ -57,5 +57,321 @@ Phase 14: New project screen with canvas sizes (square, 256 to 1536), import cho
 Phase 15: width x height canvases (up to 2048 per side), imports keep native pixels (no scaling), main menu
 Settings with default project FPS, see-through editor bars.
 
+Phase 16: GIF and video imports sampled at the project FPS, reference and inserted images up to 2048, centered thumbnails,
+Adobe Animate and ibisPaint entries in the import list (with export instructions).
+
+Phase 17: no limit on frames (drawings) per project or per import. Very large projects can run out of memory; a project
+that fails to load is left untouched instead of being overwritten.
+
+Phase 18: straight-line ruler with 15 degree snapping, polygon tool (outline or fill), curve tool (start, end, bend).
+
 ## Not built yet
-Rulers, polygon and curve tools, layer masks and folders, vector layers, camera, symbols.
+Layer masks and folders, vector layers, camera, symbols.
+
+## ADOBE ANIMATE + IBIS PAINT X FEATURE CHECKLIST
+
+Audited from the source code of Phase 18 (121 of 300 rows Done, 179 Not Added). I have not compiled or run this build, so "Done" means the code for it exists and is wired into the app.
+Before adding any feature from this list, ask the owner first. If they say "we don't need that", delete its row here and do not add it.
+
+| Feature | Done | Not Added |
+|---|---|---|
+| Freehand Brush | ☑ | ☐ |
+| Pencil Tool | ☑ | ☐ |
+| Pen Tool | ☑ | ☐ |
+| Eraser | ☑ | ☐ |
+| Paint Bucket | ☑ | ☐ |
+| Eyedropper | ☑ | ☐ |
+| Line Tool | ☑ | ☐ |
+| Rectangle Tool | ☑ | ☐ |
+| Ellipse Tool | ☑ | ☐ |
+| Polygon Tool | ☑ | ☐ |
+| Star Tool | ☐ | ☑ |
+| Bezier Curves | ☑ | ☐ |
+| Vector Drawing | ☐ | ☑ |
+| Raster Drawing | ☑ | ☐ |
+| Custom Brushes | ☑ | ☐ |
+| Brush Size Adjustment | ☑ | ☐ |
+| Brush Opacity | ☑ | ☐ |
+| Brush Spacing | ☑ | ☐ |
+| Brush Stabilization | ☑ | ☐ |
+| Stroke Prediction | ☐ | ☑ |
+| Pressure Sensitivity | ☑ | ☐ |
+| Tilt Sensitivity | ☐ | ☑ |
+| Brush Textures | ☐ | ☑ |
+| Brush Blending | ☐ | ☑ |
+| Custom Brush Creation | ☑ | ☐ |
+| Brush Import / Export | ☐ | ☑ |
+| Brush Presets | ☑ | ☐ |
+| Brush Search | ☐ | ☑ |
+| Brush Rotation | ☑ | ☐ |
+| Symmetry Drawing | ☑ | ☐ |
+| Shape Recognition | ☐ | ☑ |
+| Drawing Rulers | ☐ | ☑ |
+| Selection Tool | ☑ | ☐ |
+| Direct Selection | ☐ | ☑ |
+| Lasso Selection | ☑ | ☐ |
+| Magic Wand | ☑ | ☐ |
+| Rectangle Selection | ☑ | ☐ |
+| Ellipse Selection | ☐ | ☑ |
+| Polygon Selection | ☐ | ☑ |
+| Freehand Selection | ☑ | ☐ |
+| Transform Tool | ☑ | ☐ |
+| Move Tool | ☑ | ☐ |
+| Scale / Resize | ☑ | ☐ |
+| Rotate | ☑ | ☐ |
+| Skew | ☐ | ☑ |
+| Distort | ☐ | ☑ |
+| Perspective Transform | ☐ | ☑ |
+| Mesh Transform | ☐ | ☑ |
+| Flip Horizontal | ☑ | ☐ |
+| Flip Vertical | ☑ | ☐ |
+| Copy and Paste | ☑ | ☐ |
+| Duplicate Layers | ☑ | ☐ |
+| Group Objects | ☐ | ☑ |
+| Align Objects | ☐ | ☑ |
+| Distribute Objects | ☐ | ☑ |
+| Snap to Grid | ☐ | ☑ |
+| Snap to Objects | ☐ | ☑ |
+| Multiple Layers | ☑ | ☐ |
+| Layer Folders | ☐ | ☑ |
+| Layer Grouping | ☐ | ☑ |
+| Layer Visibility | ☑ | ☐ |
+| Layer Locking | ☑ | ☐ |
+| Layer Opacity | ☑ | ☐ |
+| Blending Modes | ☑ | ☐ |
+| Layer Clipping | ☑ | ☐ |
+| Alpha Lock | ☑ | ☐ |
+| Alpha Mask | ☐ | ☑ |
+| Layer Masks | ☐ | ☑ |
+| Layer Duplication | ☑ | ☐ |
+| Layer Merging | ☑ | ☐ |
+| Layer Reordering | ☑ | ☐ |
+| Layer Naming | ☑ | ☐ |
+| Layer Effects | ☐ | ☑ |
+| Layer Filters | ☑ | ☐ |
+| Adjustment Layers | ☐ | ☑ |
+| Reference Layers | ☐ | ☑ |
+| Vector Layers | ☐ | ☑ |
+| Raster Layers | ☑ | ☐ |
+| Layer Thumbnails | ☑ | ☐ |
+| Background Layer | ☐ | ☑ |
+| Import Image as Layer | ☑ | ☐ |
+| Animation Timeline | ☑ | ☐ |
+| Frame-by-Frame Animation | ☑ | ☐ |
+| Onion Skin | ☑ | ☐ |
+| Previous / Next Frame Preview | ☑ | ☐ |
+| Keyframes | ☑ | ☐ |
+| Blank Keyframes | ☑ | ☐ |
+| Frame Duplication | ☑ | ☐ |
+| Frame Deletion | ☑ | ☐ |
+| Frame Insertion | ☑ | ☐ |
+| Frame Reordering | ☑ | ☐ |
+| Frame Selection | ☑ | ☐ |
+| Frame Copying / Pasting | ☑ | ☐ |
+| FPS Control | ☑ | ☐ |
+| Playback Preview | ☑ | ☐ |
+| Loop Playback | ☑ | ☐ |
+| Playback Range | ☐ | ☑ |
+| Timeline Zoom | ☐ | ☑ |
+| Timeline Scrolling | ☑ | ☐ |
+| Multiple Animation Layers | ☑ | ☐ |
+| Motion Tweening | ☑ | ☐ |
+| Classic Tweening | ☐ | ☑ |
+| Shape Tweening | ☐ | ☑ |
+| Motion Paths | ☐ | ☑ |
+| Custom Easing | ☐ | ☑ |
+| Easing Presets | ☑ | ☐ |
+| Frame Labels | ☐ | ☑ |
+| Animation Symbols | ☐ | ☑ |
+| Nested Animations | ☐ | ☑ |
+| Movie Clips | ☐ | ☑ |
+| Graphic Symbols | ☐ | ☑ |
+| Button Symbols | ☐ | ☑ |
+| Bone Animation | ☐ | ☑ |
+| Inverse Kinematics | ☐ | ☑ |
+| Character Rigging | ☐ | ☑ |
+| Camera Movement | ☐ | ☑ |
+| Camera Zoom | ☐ | ☑ |
+| Camera Rotation | ☐ | ☑ |
+| Camera Panning | ☐ | ☑ |
+| Layer Parenting | ☐ | ☑ |
+| Layer Depth | ☐ | ☑ |
+| Audio Timeline | ☐ | ☑ |
+| Audio Waveform | ☐ | ☑ |
+| Audio Trimming | ☐ | ☑ |
+| Audio Volume Adjustment | ☐ | ☑ |
+| Multiple Audio Tracks | ☐ | ☑ |
+| Audio Scrubbing | ☐ | ☑ |
+| Animation Sound Synchronization | ☑ | ☐ |
+| Animated GIF Export | ☑ | ☐ |
+| Animation Video Export | ☑ | ☐ |
+| Individual Frame Export | ☑ | ☐ |
+| Spritesheet Export | ☑ | ☐ |
+| Color Picker | ☑ | ☐ |
+| Custom Color Palettes | ☐ | ☑ |
+| HEX / RGB / HSV Input | ☑ | ☐ |
+| Gradient Fill | ☑ | ☐ |
+| Linear Gradient | ☑ | ☐ |
+| Radial Gradient | ☐ | ☑ |
+| Gradient Editing | ☐ | ☑ |
+| Color Replacement | ☐ | ☑ |
+| Brightness / Contrast | ☑ | ☐ |
+| Hue / Saturation | ☐ | ☑ |
+| Color Balance | ☐ | ☑ |
+| Curves Adjustment | ☐ | ☑ |
+| Levels Adjustment | ☐ | ☑ |
+| Gaussian Blur | ☑ | ☐ |
+| Motion Blur | ☐ | ☑ |
+| Radial Blur | ☐ | ☑ |
+| Drop Shadow | ☐ | ☑ |
+| Glow Effects | ☐ | ☑ |
+| Bevel Effects | ☐ | ☑ |
+| Inner / Outer Glow | ☐ | ☑ |
+| Outline / Stroke Effects | ☐ | ☑ |
+| Noise Effects | ☐ | ☑ |
+| Pixelation Effects | ☐ | ☑ |
+| Glitch Effects | ☐ | ☑ |
+| Chromatic Aberration | ☐ | ☑ |
+| Distortion Effects | ☐ | ☑ |
+| Artistic Filters | ☐ | ☑ |
+| Sharpening | ☐ | ☑ |
+| Emboss / Relief | ☐ | ☑ |
+| Text Tool | ☑ | ☐ |
+| Editable Text | ☐ | ☑ |
+| Font Selection | ☐ | ☑ |
+| Font Size | ☑ | ☐ |
+| Bold / Italic | ☐ | ☑ |
+| Text Color | ☑ | ☐ |
+| Text Alignment | ☐ | ☑ |
+| Letter Spacing | ☐ | ☑ |
+| Line Spacing | ☐ | ☑ |
+| Paragraph Formatting | ☐ | ☑ |
+| Text Rotation | ☑ | ☐ |
+| Text Transformation | ☑ | ☐ |
+| Text Outlines | ☐ | ☑ |
+| Text Shadows | ☐ | ☑ |
+| Text on a Path | ☐ | ☑ |
+| Vertical Text | ☐ | ☑ |
+| Dynamic Text | ☐ | ☑ |
+| Input Text Fields | ☐ | ☑ |
+| Text Animation | ☐ | ☑ |
+| Font Importing | ☐ | ☑ |
+| Custom Fonts | ☐ | ☑ |
+| Grid | ☑ | ☐ |
+| Customizable Grid | ☐ | ☑ |
+| Rulers | ☐ | ☑ |
+| Horizontal / Vertical Guides | ☐ | ☑ |
+| Perspective Ruler | ☐ | ☑ |
+| Symmetry Ruler | ☐ | ☑ |
+| Radial Ruler | ☐ | ☑ |
+| Circular Ruler | ☐ | ☑ |
+| Parallel Ruler | ☐ | ☑ |
+| Ellipse Ruler | ☐ | ☑ |
+| Snap to Guides | ☐ | ☑ |
+| Zoom | ☑ | ☐ |
+| Pan Canvas | ☑ | ☐ |
+| Rotate Canvas | ☑ | ☐ |
+| Full-Screen Workspace | ☐ | ☑ |
+| Customizable Workspace | ☐ | ☑ |
+| Floating Panels | ☐ | ☑ |
+| Keyboard Shortcuts | ☐ | ☑ |
+| Touch Gestures | ☑ | ☐ |
+| Stylus Support | ☑ | ☐ |
+| Pressure Customization | ☑ | ☐ |
+| Reference Image Window | ☐ | ☑ |
+| Color History | ☑ | ☐ |
+| Customizable Shortcuts | ☐ | ☑ |
+| PNG Import / Export | ☑ | ☐ |
+| JPG Import / Export | ☐ | ☑ |
+| GIF Import / Export | ☑ | ☐ |
+| SVG Import / Export | ☐ | ☑ |
+| PSD Import / Export | ☐ | ☑ |
+| AI Import | ☐ | ☑ |
+| EPS Import / Export | ☐ | ☑ |
+| PDF Export | ☐ | ☑ |
+| MP4 Export | ☑ | ☐ |
+| MOV Export | ☐ | ☑ |
+| XML Export | ☑ | ☐ |
+| Audio Import / Export | ☐ | ☑ |
+| Video Import | ☑ | ☐ |
+| Image Sequence Export | ☑ | ☐ |
+| Transparent Background Export | ☑ | ☐ |
+| Export Selected Layers | ☐ | ☑ |
+| Symbols Library | ☐ | ☑ |
+| Reusable Graphic Symbols | ☐ | ☑ |
+| Movie Clip Symbols | ☐ | ☑ |
+| Interactive Button Symbols | ☐ | ☑ |
+| Nested Timelines | ☐ | ☑ |
+| Motion Tween Editor | ☑ | ☐ |
+| Shape Tween Editor | ☐ | ☑ |
+| Classic Tween Editor | ☐ | ☑ |
+| Motion Path Editing | ☐ | ☑ |
+| Motion Presets | ☐ | ☑ |
+| Custom Easing Curves | ☐ | ☑ |
+| Bone Tool | ☐ | ☑ |
+| Inverse Kinematics | ☐ | ☑ |
+| Character Rigging | ☐ | ☑ |
+| Parenting System | ☐ | ☑ |
+| Camera System | ☐ | ☑ |
+| Scene Management | ☐ | ☑ |
+| Multiple Scenes | ☐ | ☑ |
+| Library Asset Management | ☐ | ☑ |
+| Reusable Components | ☐ | ☑ |
+| Interactive Animation | ☐ | ☑ |
+| JavaScript Actions | ☐ | ☑ |
+| ActionScript Support | ☐ | ☑ |
+| Code Editor | ☐ | ☑ |
+| Syntax Highlighting | ☐ | ☑ |
+| Code Snippets | ☐ | ☑ |
+| HTML5 Canvas Publishing | ☐ | ☑ |
+| WebGL Publishing | ☐ | ☑ |
+| Brush Library | ☑ | ☐ |
+| Downloadable Brushes | ☐ | ☑ |
+| Material Library | ☐ | ☑ |
+| Material Search | ☐ | ☑ |
+| Manga Screentones | ☐ | ☑ |
+| Manga Panel Tools | ☐ | ☑ |
+| Comic Creation Tools | ☐ | ☑ |
+| Drawing Process Recording | ☐ | ☑ |
+| Drawing Process Playback | ☐ | ☑ |
+| Drawing Process Sharing | ☐ | ☑ |
+| AI Background Removal | ☐ | ☑ |
+| 3D Materials | ☐ | ☑ |
+| Smart Shape | ☐ | ☑ |
+| Vector Selection | ☐ | ☑ |
+| Recently Deleted Artworks | ☐ | ☑ |
+| Artwork Gallery | ☑ | ☐ |
+| Cloud Synchronization | ☐ | ☑ |
+| Online Artwork Community | ☐ | ☑ |
+| Custom Canvas Dimensions | ☑ | ☐ |
+| Canvas Presets | ☑ | ☐ |
+| DPI / Resolution Settings | ☐ | ☑ |
+| Project Duplication | ☑ | ☐ |
+| Project Renaming | ☑ | ☐ |
+| Project Gallery | ☑ | ☐ |
+| Recent Projects | ☑ | ☐ |
+| Project Thumbnails | ☑ | ☐ |
+| Autosave | ☑ | ☐ |
+| Undo History | ☑ | ☐ |
+| Redo History | ☑ | ☐ |
+| Crash Recovery | ☑ | ☐ |
+| Backup and Restore | ☐ | ☑ |
+| Asset Library | ☐ | ☑ |
+| Cloud Storage | ☐ | ☑ |
+| Project Sharing | ☐ | ☑ |
+| Export Settings Presets | ☐ | ☑ |
+| Five-Step Crash-Resistant Undo Recovery | ☑ | ☐ |
+| Automatic Project Saving | ☑ | ☐ |
+| Drawing / Animation Workspace Switching | ☐ | ☑ |
+| Shared Drawing and Animation Layer System | ☑ | ☐ |
+| Drawing-to-Animation Conversion | ☐ | ☑ |
+| Animation-to-Spritesheet Conversion | ☑ | ☐ |
+| Spritesheet Metadata Generation | ☑ | ☐ |
+| Sprite Atlas Packing | ☑ | ☐ |
+| Animation Tagging | ☑ | ☐ |
+| Animation Asset Library | ☐ | ☑ |
+| Reusable Animation Components | ☐ | ☑ |
+| Multiple Project Tabs | ☐ | ☑ |
+| Project Version History | ☐ | ☑ |
+| Background Project Backups | ☐ | ☑ |
+| Performance Monitoring | ☐ | ☑ |
