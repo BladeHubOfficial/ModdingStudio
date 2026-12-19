@@ -85,7 +85,7 @@ fun Home(light: Boolean, toggle: () -> Unit, openSettings: () -> Unit, openGalle
         Arrangement.Center, Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(160.dp))
         Text("ModdingStudio", style = MaterialTheme.typography.headlineLarge, color = Color.White)
-        Text("Version 0.14", color = Color.White)
+        Text("Version 0.18", color = Color.White)
         Spacer(Modifier.height(56.dp))
         Circle(Icons.Filled.Brush, "My Gallery", openGallery)
         TextButton(openSettings) { Text("Settings", color = Color.White) }
@@ -104,6 +104,7 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
     val context = LocalContext.current
     var newMenu by remember { mutableStateOf(false) }
     var chooser by remember { mutableStateOf(false) }
+    var guide by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("sheet") }
     var pending by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
     var importName by remember { mutableStateOf("Imported") }
@@ -168,11 +169,26 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
                     Triple("Image (can be cut into frames)", "image", arrayOf("image/*")),
                     Triple("Animated GIF", "gif", arrayOf("image/gif")),
                     Triple("Video", "video", arrayOf("video/*")),
+                    Triple("Adobe Animate project", "animate", arrayOf("*/*")),
+                    Triple("ibisPaint project", "ibis", arrayOf("*/*")),
                 ).forEach { (label, k, types) ->
-                    TextButton({ chooser = false; kind = k; picker.launch(types) }, Modifier.fillMaxWidth()) { Text(label) }
+                    TextButton({
+                        chooser = false
+                        if (k == "animate" || k == "ibis") guide = k else { kind = k; picker.launch(types) }
+                    }, Modifier.fillMaxWidth()) { Text(label) }
                 }
             }
         })
+    if (guide != "") AlertDialog(onDismissRequest = { guide = "" },
+        title = { Text(if (guide == "animate") "Adobe Animate" else "ibisPaint") },
+        text = {
+            Text(if (guide == "animate")
+                "Animate project files (.fla, .xfl) hold vector data that can't be read here. In Animate, use File > Export to make a sprite sheet (Sparrow/Starling XML), an animated GIF, a video or a PNG sequence, then choose those exported files."
+            else
+                "ibisPaint's own project files can't be opened by other apps. In ibisPaint, export your animation as a video, GIF or images, then choose those exported files.")
+        },
+        confirmButton = { TextButton({ kind = if (guide == "animate") "sheet" else "gif"; guide = ""; picker.launch(arrayOf("*/*")) }) { Text("Choose exported files") } },
+        dismissButton = { TextButton({ guide = "" }) { Text("Cancel") } })
     if (pending.isNotEmpty()) AlertDialog(onDismissRequest = { pending = emptyList() }, title = { Text("Import") },
         text = {
             Column {
@@ -195,7 +211,7 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
                 val handler = Handler(Looper.getMainLooper())
                 Toast.makeText(context, "Importing…", Toast.LENGTH_SHORT).show()
                 Thread {
-                    val message = try { "Imported ${Importer.run(context, files, list, name, c, r)} frames" }
+                    val message = try { Importer.run(context, files, list, name, c, r).message }
                     catch (e: Exception) { e.message ?: "Import failed" }
                     catch (e: OutOfMemoryError) { "Not enough memory for that file" }
                     handler.post { version++; Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
@@ -266,7 +282,7 @@ fun NewProjectDialog(create: (Int, Int) -> Unit, onImport: () -> Unit, close: ()
                             Text("$pw x $ph")
                         }
                     }
-                    Text("Up to 2048 px per side. Larger canvases allow fewer frames.", Modifier.padding(14.dp),
+                    Text("Up to 2048 px per side.", Modifier.padding(14.dp),
                         style = MaterialTheme.typography.labelSmall)
                 }
             }

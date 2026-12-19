@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
                 draw.reference = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { d, info, _ ->
                     d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     val big = maxOf(info.size.width, info.size.height)
-                    if (big > 1024) d.setTargetSize(info.size.width * 1024 / big, info.size.height * 1024 / big)
+                    if (big > 2048) d.setTargetSize(info.size.width * 2048 / big, info.size.height * 2048 / big)
                 }
                 draw.invalidate()
             } catch (e: Exception) { Toast.makeText(this, "Couldn't open that image", Toast.LENGTH_SHORT).show() }
@@ -125,13 +125,14 @@ class MainActivity : ComponentActivity() {
         var mirror by remember { mutableStateOf(false) }
         var grid by remember { mutableStateOf(false) }
         var radial by remember { mutableIntStateOf(0) }
+        var ruler by remember { mutableStateOf(false) }
         var writing by remember { mutableStateOf(false) }
         val importer = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) try {
                 val image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { d, info, _ ->
                     d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     val big = maxOf(info.size.width, info.size.height)
-                    if (big > 1024) d.setTargetSize(info.size.width * 1024 / big, info.size.height * 1024 / big)
+                    if (big > 2048) d.setTargetSize(info.size.width * 2048 / big, info.size.height * 2048 / big)
                 }
                 draw.float(image.copy(Bitmap.Config.ARGB_8888, true))
                 tool = Tool.LASSO
@@ -180,7 +181,7 @@ class MainActivity : ComponentActivity() {
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                     AndroidView({ draw }, Modifier.fillMaxSize()) {
                         it.setPads(topH, bottomH)
-                        it.settings = settings; it.mirror = mirror; it.radial = radial; it.grid = grid;
+                        it.settings = settings; it.mirror = mirror; it.radial = radial; it.ruler = ruler; it.grid = grid;
                         it.backdrop = if (light) android.graphics.Color.rgb(192, 192, 192) else android.graphics.Color.rgb(38, 40, 46); if (tool != Tool.BOX && tool != Tool.LASSO && tool != Tool.WAND) it.place(); it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
                         it.onPick = { c -> color = Color(c); tool = Tool.BRUSH }
                     }
@@ -200,6 +201,15 @@ class MainActivity : ComponentActivity() {
                         Stepper("%.0f".format(size), size, 1f..200f, 1f) { size = it }
                         Stepper("%.0f".format(alpha * 100), alpha, 0.05f..1f, 0.01f) { alpha = it }
                     }
+                if ((tool == Tool.POLY || tool == Tool.CURVE) && draw.polyCount > 0) Row(Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (tool == Tool.POLY) {
+                        TextButton({ draw.polyApply(false) }) { Text("Outline") }
+                        TextButton({ draw.polyApply(true) }) { Text("Fill") }
+                    } else Text(if (draw.polyCount == 1) "Tap the end point" else "Tap the bend point", Modifier.padding(8.dp))
+                    TextButton({ draw.polyUndo() }) { Text("Undo point") }
+                    TextButton({ draw.polyCancel() }) { Text("Cancel") }
+                }
                 if (draw.selecting) Row(Modifier.horizontalScroll(rememberScrollState())) {
                     TextButton({ draw.place() }) { Text("Apply") }
                     TextButton({ draw.cancelSelection() }) { Text("Cancel") }
@@ -226,6 +236,8 @@ class MainActivity : ComponentActivity() {
                             Tool.LASSO -> Icons.Filled.Gesture
                             Tool.GRADIENT -> Icons.Filled.Gradient
                             Tool.WAND -> Icons.Filled.AutoFixHigh
+                            Tool.POLY -> Icons.Filled.Timeline
+                            Tool.CURVE -> Icons.Filled.Waves
                             Tool.LINE, Tool.RECT, Tool.OVAL -> Icons.Filled.Edit
                             else -> Icons.Filled.Brush
                         }, "Tools", true) { toolPopup = true }
@@ -238,6 +250,9 @@ class MainActivity : ComponentActivity() {
                                 Triple(Icons.Filled.Gesture, "Lasso", { tool = Tool.LASSO }),
                                 Triple(Icons.Filled.Crop, "Select box", { tool = Tool.BOX }),
                                 Triple(Icons.Filled.AutoFixHigh, "Magic wand", { tool = Tool.WAND }),
+                                Triple(Icons.Filled.Timeline, "Polygon", { tool = Tool.POLY }),
+                                Triple(Icons.Filled.Waves, "Curve", { tool = Tool.CURVE }),
+                                Triple(Icons.Filled.Straighten, if (ruler) "Ruler: on" else "Ruler: off", { ruler = !ruler }),
                                 Triple(Icons.Filled.ContentPaste, "Paste", { tool = Tool.LASSO; draw.paste() }),
                                 Triple(Icons.Filled.TextFields, "Text", { writing = true }),
                                 Triple(Icons.Filled.Gradient, "Gradient", { tool = Tool.GRADIENT }),

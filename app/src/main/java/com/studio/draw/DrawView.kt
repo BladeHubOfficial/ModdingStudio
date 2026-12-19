@@ -25,7 +25,7 @@ import kotlin.math.*
 
 private const val UNDO_LIMIT = 160L * 1024 * 1024
 
-enum class Tool { BRUSH, ERASER, FILL, PICK, LINE, RECT, OVAL, BOX, LASSO, GRADIENT, WAND }
+enum class Tool { BRUSH, ERASER, FILL, PICK, LINE, RECT, OVAL, BOX, LASSO, GRADIENT, WAND, POLY, CURVE }
 enum class Brush(val label: String) { PEN("Pen"), DIP("Dip pen"), PENCIL("Pencil"), MARKER("Marker"), FELT("Felt-tip pen"), CRAYON("Crayon"), CHALK("Chalk"), AIR("Airbrush"), WATERCOLOR("Watercolor") }
 
 private fun blankCel(side: Int) = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
@@ -56,6 +56,10 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     var padTop = 0
     var padBottom = 0
     var tool = Tool.BRUSH
+        set(v) { if (field != v && v != Tool.POLY && v != Tool.CURVE) poly.clear(); field = v }
+    var ruler = false
+    private val poly = mutableListOf<FloatArray>()
+    val polyCount get() = poly.size
     var brush = Brush.PEN
     val layers = mutableListOf<Layer>()
     var current by mutableIntStateOf(0)
@@ -99,6 +103,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     fun thumbnail(f: Int): Bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { out ->
         val c = Canvas(out)
         val k = 96f / max(cw, ch)
+        c.translate((96 - cw * k) / 2f, (96 - ch * k) / 2f)
         c.scale(k, k)
         c.clipRect(0, 0, cw, ch)
         c.drawColor(Color.WHITE)
@@ -130,11 +135,9 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
 
     fun isKey(f: Int) = f == 0 || active.cels[f] !== active.cels[f - 1]
 
-    private fun room(extra: Int): Boolean {
-        val ok = layers.sumOf { it.cels.distinct().size } + extra <= maxCels
-        if (!ok) toast("Drawing limit reached ($maxCels)")
-        return ok
-    }
+    // There is no limit on the number of drawings. Very large projects can run out of memory on small devices.
+    @Suppress("UNUSED_PARAMETER")
+    private fun room(extra: Int): Boolean = true
 
     private fun copyOf(b: Bitmap) = b.copy(Bitmap.Config.ARGB_8888, true)
 
@@ -199,7 +202,6 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     var settings = BrushSettings()
     var mirror = false
     var grid = false
-    private val maxCels get() = (80L * 1024 * 1024 / (side.toLong() * side)).toInt().coerceIn(12, 160)
     var playMode = 0
     var onionMode = 1
     var onionFirst = 50
@@ -268,6 +270,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     private val io = Executors.newSingleThreadExecutor()
     private val ids = WeakHashMap<Bitmap, String>()
     private val written = HashSet<String>()
+    private var loadFailed = false
     private val changedCels = HashSet<Bitmap>()
     private val dir = File(root, "doc")
     private val journal = File(root, "recovery").apply { mkdirs() }
@@ -308,7 +311,11 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
                 }
                 layers.add(l)
             }
-        }.onFailure { layers.clear(); frames = 1; written.clear() }
+        }.onFailure {
+            layers.clear(); frames = 1; written.clear()
+            loadFailed = true
+            post { toast("Couldn't load this project (not enough memory?). It was left untouched and won't be saved over.") }
+        }
         if (layers.isEmpty()) layers.add(Layer("Layer 1").also { it.cels.add(blankCel(side)) })
         current = layers.lastIndex
         start()
@@ -338,6 +345,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     }
 
     private fun persist() {
+        if (loadFailed) return
         val used = HashSet<String>()
         val pending = mutableListOf<Pair<String, Bitmap>>()
         val list = JSONArray()
@@ -370,7 +378,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         playing = false
         removeCallbacks(tick)
         save()
-        File(root, "thumb.png").outputStream().use {
+        if (!loadFailed) File(root, "thumb.png").outputStream().use {
             val full = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
             val k = 256f / max(cw, ch)
             val first = render(0)
@@ -564,6 +572,12 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
             for (i in 0..ch step 64) canvas.drawLine(0f, i.toFloat(), cw.toFloat(), i.toFloat(), gridPaint)
         }
         if (marking) canvas.drawPath(outline, guide)
+        if (poly.isNotEmpty()) {
+            val path = Path()
+            poly.forEachIndexed { i, q -> if (i == 0) path.moveTo(q[0], q[1]) else path.lineTo(q[0], q[1]) }
+            canvas.drawPath(path, guide)
+            poly.forEach { canvas.drawCircle(it[0], it[1], 7f, guide) }
+        }
         lifted?.let {
             val w = it.image.width.toFloat()
             val h = it.image.height.toFloat()
@@ -857,6 +871,61 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         changed()
     }
 
+    // Ruler: the stroke becomes a straight line from where you touched, snapped to 15 degree steps.
+    private fun rulerLine(sx: Float, sy: Float) {
+        val first = points.firstOrNull() ?: return
+        val end = toDoc(sx, sy)
+        val dx = (end[0] - first[0]).toDouble()
+        val dy = (end[1] - first[1]).toDouble()
+        val len = hypot(dx, dy)
+        val rad = Math.toRadians(Math.round(Math.toDegrees(atan2(dy, dx)) / 15.0) * 15.0)
+        val last = floatArrayOf(first[0] + (cos(rad) * len).toFloat(), first[1] + (sin(rad) * len).toFloat(), first[2])
+        points.clear()
+        points.add(first)
+        points.add(last)
+        stroke.eraseColor(0)
+        dirty.setEmpty()
+        travelled = 0f
+        rng = Random(seed)
+        length = line(first, last, 0f, null)
+    }
+
+    private fun addPoint(x: Int, y: Int) {
+        if (!writable()) return
+        poly.add(floatArrayOf(x.toFloat(), y.toFloat()))
+        if (tool == Tool.CURVE && poly.size == 3) drawPoly(false) else changed()
+    }
+
+    fun polyUndo() { if (poly.isNotEmpty()) poly.removeAt(poly.lastIndex); changed() }
+    fun polyCancel() { poly.clear(); changed() }
+    fun polyApply(fill: Boolean) = drawPoly(fill)
+
+    // Polygon: every tap adds a corner. Curve: start, end, then the bend point.
+    private fun drawPoly(fill: Boolean) {
+        if (poly.size < 2 || !writable()) return
+        val path = Path()
+        if (tool == Tool.CURVE && poly.size >= 3) {
+            path.moveTo(poly[0][0], poly[0][1])
+            path.quadTo(poly[2][0], poly[2][1], poly[1][0], poly[1][1])
+        } else {
+            poly.forEachIndexed { i, q -> if (i == 0) path.moveTo(q[0], q[1]) else path.lineTo(q[0], q[1]) }
+            path.close()
+        }
+        stroke.eraseColor(0)
+        pen.color = color
+        pen.alpha = 255
+        pen.xfermode = null
+        pen.strokeWidth = brushSize
+        pen.strokeCap = Paint.Cap.ROUND
+        pen.strokeJoin = Paint.Join.ROUND
+        pen.style = if (fill) Paint.Style.FILL else Paint.Style.STROKE
+        strokeCanvas.drawPath(path, pen)
+        pen.style = Paint.Style.STROKE
+        dirty.set(0f, 0f, side.toFloat(), side.toFloat())
+        poly.clear()
+        commit()
+    }
+
     fun copyFrame() { frameClip = layers.map { copyOf(it.cels[frame]) } }
 
     fun pasteFrame() {
@@ -1052,7 +1121,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
             val one = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
             Canvas(one).apply { drawColor(Color.WHITE); translate(-x.toFloat(), -y.toFloat()); compose(this) }
             onPick(one.getPixel(0, 0))
-        } else if (tool == Tool.WAND) wand(x, y) else if (writable()) fill(x, y)
+        } else if (tool == Tool.WAND) wand(x, y) else if (tool == Tool.POLY || tool == Tool.CURVE) addPoint(x, y) else if (writable()) fill(x, y)
     }
 
     private fun writable(): Boolean {
@@ -1076,7 +1145,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
             outline.moveTo(startX, startY)
             return
         }
-        tap = tool == Tool.FILL || tool == Tool.PICK || tool == Tool.WAND
+        tap = tool == Tool.FILL || tool == Tool.PICK || tool == Tool.WAND || tool == Tool.POLY || tool == Tool.CURVE
         if (tap || !writable()) return
         if (shaped) {
             val p = toDoc(e.x, e.y)
@@ -1184,6 +1253,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
                     startX = q[0]; startY = q[1]
                 }
                 else if (drawing && shaped) shape(e.x, e.y)
+                else if (drawing && ruler) rulerLine(e.x, e.y)
                 else if (drawing) {
                     for (i in 0 until e.historySize)
                         segment(e.getHistoricalX(i), e.getHistoricalY(i), pressureOf(e, e.getHistoricalPressure(i)))

@@ -19,7 +19,6 @@ import kotlin.math.min
 // Turns outside files into a new project: images, sprite sheets (with Sparrow XML), GIFs, videos and ZIPs.
 object Importer {
     private const val MAX = 2048
-    private const val LIMIT = 80
 
     private class Sink(val dir: File) {
         val ids = mutableListOf<String>()
@@ -27,7 +26,6 @@ object Importer {
         var maxW = 1
         var maxH = 1
         fun add(src: Bitmap) {
-            if (ids.size >= LIMIT) return
             val k = min(1f, MAX / max(src.width, src.height).toFloat())
             val b = if (k < 1f) Bitmap.createScaledBitmap(src, (src.width * k).toInt().coerceAtLeast(1), (src.height * k).toInt().coerceAtLeast(1), true) else src
             val id = "f${ids.size}"
@@ -56,7 +54,9 @@ object Importer {
         return out
     }
 
-    fun run(context: Context, files: File, uris: List<Uri>, name: String, cols: Int, rows: Int): Int {
+    class Result(val kept: Int, val message: String)
+
+    fun run(context: Context, files: File, uris: List<Uri>, name: String, cols: Int, rows: Int): Result {
         val fps = context.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("fps", 12)
         val project = Projects.create(files, name.ifBlank { "Imported" })
         val doc = File(project, "doc").apply { mkdirs() }
@@ -70,7 +70,7 @@ object Importer {
             } ?: u.lastPathSegment ?: "file"
             for (u in uris) {
                 val n = label(u).lowercase()
-                if (cr.getType(u).orEmpty().startsWith("video/") || n.endsWith(".mp4")) { video(context, u, sink); continue }
+                if (cr.getType(u).orEmpty().startsWith("video/") || n.endsWith(".mp4")) { video(context, u, sink, fps); continue }
                 val bytes = cr.openInputStream(u)!!.use { it.readBytes() }
                 when {
                     n.endsWith(".zip") -> ZipInputStream(ByteArrayInputStream(bytes)).use { z ->
@@ -86,7 +86,7 @@ object Importer {
                         }
                     }
                     n.endsWith(".xml") -> xml = text(bytes)
-                    n.endsWith(".gif") -> gif(bytes, sink)
+                    n.endsWith(".gif") -> gif(bytes, sink, fps)
                     else -> images.add(n to bytes)
                 }
             }
@@ -106,7 +106,7 @@ object Importer {
                 .put("layers", JSONArray().put(layer)).toString())
             sink.thumb?.let { t -> File(project, "thumb.png").outputStream().use { t.compress(Bitmap.CompressFormat.PNG, 100, it) } }
             File(project, "size.txt").writeText("${sink.maxW} ${sink.maxH}")
-            return sink.ids.size
+            return Result(sink.ids.size, "Imported ${sink.ids.size} frames")
         } catch (e: Throwable) {
             project.deleteRecursively()
             throw e
@@ -158,28 +158,34 @@ object Importer {
         }
     }
 
+    // GIF and video frames are sampled at the project speed, so the whole clip is imported.
+    private fun plan(durationMs: Long, fps: Int): Int =
+        if (durationMs <= 0) 1 else (durationMs * fps / 1000).toInt().coerceAtLeast(1)
+
     @Suppress("DEPRECATION")
-    private fun gif(bytes: ByteArray, sink: Sink) {
+    private fun gif(bytes: ByteArray, sink: Sink, fps: Int) {
         val movie = Movie.decodeByteArray(bytes, 0, bytes.size) ?: error("Couldn't read that GIF")
         val total = movie.duration()
-        val count = if (total <= 0) 1 else (total * 12 / 1000).coerceIn(1, LIMIT)
+        val count = plan(total.toLong(), fps)
         for (i in 0 until count) {
             movie.setTime(if (total <= 0) 0 else (i * total.toLong() / count).toInt())
             val frame = Bitmap.createBitmap(movie.width(), movie.height(), Bitmap.Config.ARGB_8888)
             movie.draw(Canvas(frame), 0f, 0f)
             sink.add(framed(frame.width, frame.height) { c, p -> c.drawBitmap(frame, 0f, 0f, p) })
+            frame.recycle()
         }
     }
 
-    private fun video(context: Context, uri: Uri, sink: Sink) {
+    private fun video(context: Context, uri: Uri, sink: Sink, fps: Int) {
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(context, uri)
             val ms = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L
-            val count = (ms * 12 / 1000).toInt().coerceIn(1, LIMIT)
+            val count = plan(ms, fps)
             for (i in 0 until count) {
                 r.getFrameAtTime(i * ms * 1000 / count, MediaMetadataRetriever.OPTION_CLOSEST)?.let { frame ->
                     sink.add(framed(frame.width, frame.height) { c, p -> c.drawBitmap(frame, 0f, 0f, p) })
+                    frame.recycle()
                 }
             }
         } finally { r.release() }
