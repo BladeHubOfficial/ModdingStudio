@@ -1,10 +1,10 @@
-# ModdingStudio 0.18 (Phase 18, not yet compiled or tested)
+# ModdingStudio 0.21 (Phase 21, not yet compiled or tested)
 
 ## Build from a phone
 1. Create a GitHub repository with a README and open a Codespace on it.
-2. Upload ModdingStudio-Phase18.zip into the Codespace, then run:
-   unzip -o ModdingStudio-Phase18.zip && rm ModdingStudio-Phase18.zip && git add -A && git commit -m "Phase 18" && git push
-3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase18-apk.
+2. Upload ModdingStudio-Phase21.zip into the Codespace, then run:
+   unzip -o ModdingStudio-Phase21.zip && rm ModdingStudio-Phase21.zip && git add -A && git commit -m "Phase 21" && git push
+3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase21-apk.
 4. Unzip it and install app-debug.apk.
 
 ## Build on a computer
@@ -65,8 +65,36 @@ that fails to load is left untouched instead of being overwritten.
 
 Phase 18: straight-line ruler with 15 degree snapping, polygon tool (outline or fill), curve tool (start, end, bend).
 
+Phase 19: drawings load from disk only when needed (big projects open without running out of memory; unused drawings go back to disk),
+gallery rebuilt in the ibisPaint style: grid with Select, tap an artwork for a zoomed preview you can swipe through with Edit and
+Preview buttons, Artwork Information (rename, size, dates), File Type export menu, a menu with Move to Recently Deleted / Delete
+Permanently / Duplicate, and a Recently Deleted Artworks bin with Restore.
+
+Phase 20: brush cursor (a hollow ring the size of the brush that inverts the colors under it, stays where you last touched),
+smoother drawing (curves through the touch points, every batched touch point used, only the changed part of the screen redrawn,
+the stabilizer line catches up with your finger on release).
+
 ## Not built yet
 Layer masks and folders, vector layers, camera, symbols.
+
+Phase 20.1: the brush ring cursor now disappears when you lift your finger.
+
+Phase 21: fixed bugs, exporting, and save locations.
+
+Bugs fixed:
+- A brand-new, never-imported project no longer shows "Couldn't load this project
+  (not enough memory?)" on first open, and its drawings now save correctly. The message
+  was a false alarm: the loader treated "no project file yet" the same as a real failure,
+  which also silently blocked every save afterward.
+- The gallery screen (grid, dialogs, buttons) now follows the app's light/dark theme
+  instead of always using its own fixed colors.
+
+Exporting and save locations: every export now saves straight to a fixed folder with no
+save-location prompt, and the app tells you where it saved:
+- PNG frame: Pictures/ModdingStudio/Exports/Images/
+- Animated GIF: Pictures/ModdingStudio/Exports/Images/
+- MP4 video: Pictures/ModdingStudio/Exports/Video/
+- Sprite sheet + XML: Pictures/ModdingStudio/Exports/Spritesheets/<name you typed>/
 
 ## ADOBE ANIMATE + IBIS PAINT X FEATURE CHECKLIST
 

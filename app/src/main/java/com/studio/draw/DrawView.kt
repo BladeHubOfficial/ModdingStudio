@@ -17,13 +17,17 @@ import org.json.JSONObject
 import kotlin.random.Random
 import java.io.File
 import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.io.FileOutputStream
 import kotlin.math.*
 
 private const val UNDO_LIMIT = 160L * 1024 * 1024
+// Drawings held in memory at once. Others stay on disk and are loaded when needed.
+private const val CEL_BUDGET = 192L * 1024 * 1024
 
 enum class Tool { BRUSH, ERASER, FILL, PICK, LINE, RECT, OVAL, BOX, LASSO, GRADIENT, WAND, POLY, CURVE }
 enum class Brush(val label: String) { PEN("Pen"), DIP("Dip pen"), PENCIL("Pencil"), MARKER("Marker"), FELT("Felt-tip pen"), CRAYON("Crayon"), CHALK("Chalk"), AIR("Airbrush"), WATERCOLOR("Watercolor") }
@@ -74,7 +78,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     var playing = false
     var onChange: () -> Unit = {}
     var edits = 0
-    private val Layer.bitmap get() = cels[frame]
+    private val Layer.bitmap get() = real(cels[frame])
     private val tick = object : Runnable {
         override fun run() {
             if (!playing) return
@@ -108,8 +112,13 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         c.clipRect(0, 0, cw, ch)
         c.drawColor(Color.WHITE)
         layers.forEach { l ->
-            if (l.visible) c.drawBitmap(l.cels[f], 0f, 0f,
-                Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (l.opacity * 255).toInt(); blendMode = l.mode })
+            if (l.visible) {
+                val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (l.opacity * 255).toInt(); blendMode = l.mode }
+                val raw = l.cels[f]
+                val saved = if (isStub(raw)) ids[raw]?.let { sampled(it) } else null
+                if (saved != null) { c.drawBitmap(saved.first, null, saved.second, paint); saved.first.recycle() }
+                else if (!isStub(raw)) c.drawBitmap(raw, 0f, 0f, paint)
+            }
         }
     }
 
@@ -139,7 +148,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     @Suppress("UNUSED_PARAMETER")
     private fun room(extra: Int): Boolean = true
 
-    private fun copyOf(b: Bitmap) = b.copy(Bitmap.Config.ARGB_8888, true)
+    private fun copyOf(b: Bitmap): Bitmap = real(b).copy(Bitmap.Config.ARGB_8888, true)
 
     fun addHold() {
         place()
@@ -168,8 +177,8 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         place()
         if (active.locked) return toast("Layer is locked")
         if (!room(1)) return
+        val new = if (blank) blankCel(side) else copyOf(active.cels[frame])
         val old = active.cels[frame]
-        val new = if (blank) blankCel(side) else copyOf(old)
         var i = frame
         while (i < frames && active.cels[i] === old) active.cels[i++] = new
         changed()
@@ -187,8 +196,9 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
                 val c = l.cels[i]
                 if (c !== l.cels[i - 1] && l.cels.subList(0, i).any { it === c }) {
                     val copy = copyOf(c)
+                    val now = l.cels[i]
                     var j = i
-                    while (j < frames && l.cels[j] === c) l.cels[j++] = copy
+                    while (j < frames && l.cels[j] === now) l.cels[j++] = copy
                 }
                 i++
             }
@@ -196,6 +206,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         show(to)
     }
     var brushSize = 16f
+        set(v) { if (field != v) { field = v; invalidate() } }
     var brushAlpha = 1f
     var color = Color.BLACK
 
@@ -238,6 +249,24 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     private var startY = 0f
     private val shaped get() = tool == Tool.LINE || tool == Tool.RECT || tool == Tool.OVAL || tool == Tool.GRADIENT
     private val points = mutableListOf<FloatArray>()
+    // The stabilized input points of a freehand stroke. `points` holds the smooth path drawn through them.
+    private val raw = mutableListOf<FloatArray>()
+    // Area (in drawing coordinates) changed since the last repaint, so only that part of the screen is redrawn.
+    private val fresh = RectF()
+    private val srcMode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+    private val matrixValues = FloatArray(9)
+    private var curX = 0f
+    private var curY = 0f
+    private var curOn = false
+    private val ringArea = Rect()
+    // A hollow ring the size of the brush that inverts what is under it, so it can be seen on any color.
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.WHITE
+        blendMode = BlendMode.DIFFERENCE
+        strokeWidth = 1.6f * resources.displayMetrics.density
+    }
+    private val cursorTool get() = tool == Tool.BRUSH || tool == Tool.ERASER
     private var length = 0f
     private var seed = 0
     private var rng = Random(0)
@@ -271,6 +300,10 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     private val ids = WeakHashMap<Bitmap, String>()
     private val written = HashSet<String>()
     private var loadFailed = false
+    private val celLock = Any()
+    private val live = LinkedHashMap<Bitmap, Boolean>(16, 0.75f, true)
+    private val inFlight = ConcurrentHashMap<String, Int>()
+    private var loadSource: File = File(root, "doc")
     private val changedCels = HashSet<Bitmap>()
     private val dir = File(root, "doc")
     private val journal = File(root, "recovery").apply { mkdirs() }
@@ -278,9 +311,13 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     val recovered = marker.exists()
 
     init {
-        val source = dir.takeIf { File(it, "anim.json").exists() } ?: File(root, "doc.old")
-        runCatching {
-            val json = JSONObject(File(source, "anim.json").readText())
+        val manifestFile = File(dir, "anim.json").takeIf { it.exists() } ?: File(File(root, "doc.old"), "anim.json").takeIf { it.exists() }
+        loadSource = manifestFile?.parentFile ?: dir
+        if (manifestFile == null) {
+            // Brand-new project: nothing to load, and nothing wrong either.
+            layers.add(Layer("Layer 1").also { it.cels.add(blankCel(side)) })
+        } else runCatching {
+            val json = JSONObject(manifestFile.readText())
             frames = json.getInt("frames")
             fps = json.getInt("fps")
             playMode = json.optInt("play", 0)
@@ -305,8 +342,9 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
                 for (f in 0 until frames) {
                     val v = index.get(f)
                     val id = if (v is Int) "${i}_$v" else v as String
+                    // Drawings are loaded from disk when first needed, so a big project opens without using much memory.
                     l.cels.add(cache.getOrPut(id) {
-                        load(File(source, "$id.png")).also { ids[it] = id; if (source == dir) written.add(id) }
+                        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).also { ids[it] = id; if (source == dir) written.add(id) }
                     })
                 }
                 layers.add(l)
@@ -316,8 +354,8 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
             loadFailed = true
             post { toast("Couldn't load this project (not enough memory?). It was left untouched and won't be saved over.") }
         }
-        if (layers.isEmpty()) layers.add(Layer("Layer 1").also { it.cels.add(blankCel(side)) })
-        current = layers.lastIndex
+        if (layers.isEmpty() && !loadFailed) layers.add(Layer("Layer 1").also { it.cels.add(blankCel(side)) })
+        current = layers.lastIndex.coerceAtLeast(0)
         start()
         File(root, "audio.txt").takeIf { it.exists() }?.let { setAudio(Uri.parse(it.readText())) }
     }
@@ -331,9 +369,78 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         if (player == null) toast("Couldn't open that audio") else note.writeText(uri.toString())
     }
 
-    private fun load(f: File) = blankCel(side).also { cel ->
-        BitmapFactory.decodeFile(f.path)!!.let { Canvas(cel).drawBitmap(it, 0f, 0f, null); it.recycle() }
+    private fun load(f: File): Bitmap {
+        val options = BitmapFactory.Options().apply { inMutable = true; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val decoded = BitmapFactory.decodeFile(f.path, options) ?: return blankCel(side)
+        if (decoded.width == side && decoded.height == side && decoded.isMutable) return decoded
+        return blankCel(side).also { Canvas(it).drawBitmap(decoded, 0f, 0f, null); decoded.recycle() }
     }
+
+    // A drawing that is not in memory is a 1 x 1 stand-in that remembers its file name.
+    private fun isStub(b: Bitmap) = b.width == 1 && side > 1
+
+    private fun fileFor(id: String) = File(dir, "$id.png").takeIf { it.exists() } ?: File(loadSource, "$id.png")
+
+    // Returns the real pixels for a drawing, loading them if needed. Every use of the stand-in is swapped for the real bitmap,
+    // so drawings held across several frames stay one shared drawing.
+    private fun real(b: Bitmap): Bitmap = synchronized(celLock) { realLocked(b) }
+
+    private fun realLocked(b: Bitmap): Bitmap {
+        if (!isStub(b)) { live[b] = true; return b }
+        val id = ids[b] ?: return b
+        val loaded = load(fileFor(id))
+        ids[loaded] = id
+        swapCel(b, loaded)
+        live[loaded] = true
+        trim(loaded)
+        return loaded
+    }
+
+    private fun swapCel(old: Bitmap, new: Bitmap) {
+        layers.forEach { l -> for (i in l.cels.indices) if (l.cels[i] === old) l.cels[i] = new }
+    }
+
+    // Puts saved, unused drawings back on disk when too many are in memory.
+    private fun trim(keep: Bitmap) {
+        var bytes = live.keys.sumOf { it.allocationByteCount.toLong() }
+        if (bytes <= CEL_BUDGET) return
+        val present = Collections.newSetFromMap(IdentityHashMap<Bitmap, Boolean>())
+        layers.forEach { present.addAll(it.cels) }
+        live.keys.filter { it !in present }.forEach { live.remove(it) }
+        bytes = live.keys.sumOf { it.allocationByteCount.toLong() }
+        if (bytes <= CEL_BUDGET) return
+        val pinned = Collections.newSetFromMap(IdentityHashMap<Bitmap, Boolean>())
+        pinned.add(keep)
+        layers.forEach { l -> for (d in -(onionRange + 1)..(onionRange + 1)) l.cels.getOrNull(frame + d)?.let { pinned.add(it) } }
+        undos.forEach { pinned.add(it.target) }
+        redos.forEach { pinned.add(it.target) }
+        lifted?.let { pinned.add(it.target) }
+        for (b in live.keys.toList()) {
+            if (bytes <= CEL_BUDGET) break
+            if (b in pinned || b in changedCels) continue
+            val id = ids[b] ?: continue
+            if (inFlight.containsKey(id) || !File(dir, "$id.png").exists()) continue
+            val stub = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            ids[stub] = id
+            swapCel(b, stub)
+            live.remove(b)
+            bytes -= b.allocationByteCount
+        }
+    }
+
+    // A small picture of a drawing straight from its file, without loading all of it.
+    private fun sampled(id: String): Pair<Bitmap, RectF>? {
+        val f = fileFor(id)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, bounds)
+        if (bounds.outWidth <= 0) return null
+        var step = 1
+        while (max(bounds.outWidth, bounds.outHeight) / (step * 2) >= 192) step *= 2
+        val small = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = step }) ?: return null
+        return small to RectF(0f, 0f, bounds.outWidth.toFloat(), bounds.outHeight.toFloat())
+    }
+
+    fun cel(l: Layer, f: Int): Bitmap = real(l.cels[f])
 
     private fun idOf(b: Bitmap) = ids.getOrPut(b) { UUID.randomUUID().toString() }
 
@@ -354,8 +461,10 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
                 .put("opacity", l.opacity.toDouble()).put("mode", l.mode.name).put("alphaLock", l.alphaLock).put("clip", l.clip)
                 .put("cels", JSONArray(l.cels.map { cel ->
                     val id = idOf(cel)
-                    if (used.add(id) && (written.add(id) || cel in changedCels))
-                        pending.add(id to cel.copy(Bitmap.Config.ARGB_8888, false))
+                    if (used.add(id) && (written.add(id) || cel in changedCels)) {
+                        inFlight.merge(id, 1) { a, b -> a + b }
+                        pending.add(id to real(cel).copy(Bitmap.Config.ARGB_8888, false))
+                    }
                     id
                 })))
         }
@@ -367,7 +476,10 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         io.execute {
             runCatching {
                 dir.mkdirs()
-                pending.forEach { (id, b) -> atomic(File(dir, "$id.png")) { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                pending.forEach { (id, b) ->
+                    try { atomic(File(dir, "$id.png")) { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                    finally { inFlight.compute(id) { _, n -> if (n == null || n <= 1) null else n - 1 } }
+                }
                 atomic(File(dir, "anim.json")) { it.write(manifest.toByteArray()) }
                 dir.listFiles()?.forEach { if (it.extension == "png" && it.nameWithoutExtension !in used) it.delete() }
             }.onFailure { post { toast("Autosave failed. Check free storage.") } }
@@ -379,12 +491,12 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         removeCallbacks(tick)
         save()
         if (!loadFailed) File(root, "thumb.png").outputStream().use {
-            val full = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
-            val k = 256f / max(cw, ch)
+            val full = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+            val k = 512f / max(cw, ch)
             val first = render(0)
             Canvas(full).apply {
                 drawColor(Color.WHITE)
-                translate((256 - cw * k) / 2f, (256 - ch * k) / 2f)
+                translate((512 - cw * k) / 2f, (512 - ch * k) / 2f)
                 scale(k, k)
                 drawBitmap(first, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
             }
@@ -435,7 +547,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         val entry = history().firstOrNull() ?: return toast("Nothing to recover")
         val done = runCatching {
             val o = JSONObject(entry.readText())
-            val target = layers.flatMap { it.cels }.first { ids[it] == o.getString("cel") }
+            val target = real(layers.flatMap { it.cels }.first { ids[it] == o.getString("cel") })
             val before = preview(entry)!!
             Canvas(target).drawBitmap(before, o.getInt("x").toFloat(), o.getInt("y").toFloat(), replace)
             changedCels.add(target)
@@ -509,7 +621,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     private fun ghost(canvas: Canvas, f: Int, tint: Int, level: Int) {
         if (f !in 0 until frames) return
         val paint = Paint().apply { colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN); alpha = level }
-        layers.forEach { if (it.visible && it.cels[f] !== it.bitmap) canvas.drawBitmap(it.cels[f], 0f, 0f, paint) }
+        layers.forEach { if (it.visible && it.cels[f] !== it.bitmap) canvas.drawBitmap(real(it.cels[f]), 0f, 0f, paint) }
     }
 
     fun flatten(): Bitmap = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888).also { compose(Canvas(it)) }
@@ -586,19 +698,65 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
             canvas.drawPath(Path().apply { moveTo(c[0], c[1]); lineTo(c[2], c[3]); lineTo(c[4], c[5]); lineTo(c[6], c[7]); close() }, guide)
         }
         canvas.restore()
+        if (curOn && cursorTool && !playing) canvas.drawCircle(curX, curY, ringRadius(), ringPaint)
+    }
+
+    private fun ringRadius(): Float {
+        view.getValues(matrixValues)
+        val scale = hypot(matrixValues[Matrix.MSCALE_X], matrixValues[Matrix.MSKEW_Y])
+        return max(3f, brushSize * scale / 2f)
     }
 
     private fun active() = if (eraser) BrushSettings() else settings
 
+    private fun addDense(p: FloatArray) {
+        val last = points.lastOrNull()
+        points.add(p)
+        length = line(last ?: p, p, length, null)
+    }
+
+    // Takes one input point, applies the stabilizer, and draws a smooth curve through the points so far.
     private fun segment(sx: Float, sy: Float, pressure: Float) {
         val p = toDoc(sx, sy)
         val follow = 1f - active().stabilizer
-        val last = points.lastOrNull()
+        val last = raw.lastOrNull()
         val x = if (last == null) p[0] else last[0] + (p[0] - last[0]) * follow
         val y = if (last == null) p[1] else last[1] + (p[1] - last[1]) * follow
-        val next = floatArrayOf(x, y, pressure)
-        points.add(next)
-        length = line(last ?: next, next, length, null)
+        raw.add(floatArrayOf(x, y, pressure))
+        val n = raw.size
+        if (n == 1) addDense(raw[0]) else if (n >= 3) curve(raw[n - 3], raw[n - 2], raw[n - 1], n == 3)
+    }
+
+    // A curve from the middle of a-b to the middle of b-c, bending toward b. Joined end to end these make a smooth line.
+    private fun curve(a: FloatArray, b: FloatArray, c: FloatArray, first: Boolean) {
+        val sx = if (first) a[0] else (a[0] + b[0]) / 2f
+        val sy = if (first) a[1] else (a[1] + b[1]) / 2f
+        val sp = if (first) a[2] else (a[2] + b[2]) / 2f
+        val ex = (b[0] + c[0]) / 2f
+        val ey = (b[1] + c[1]) / 2f
+        val ep = (b[2] + c[2]) / 2f
+        val span = hypot(b[0] - sx, b[1] - sy) + hypot(ex - b[0], ey - b[1])
+        val steps = ceil(span / 3f).toInt().coerceIn(1, 48)
+        for (i in 1..steps) {
+            val t = i / steps.toFloat()
+            val u = 1 - t
+            addDense(floatArrayOf(u * u * sx + 2 * u * t * b[0] + t * t * ex, u * u * sy + 2 * u * t * b[1] + t * t * ey, sp + (ep - sp) * t))
+        }
+    }
+
+    // On release: let the stabilized line catch up with the finger, then finish the last piece.
+    private fun finishFreehand(sx: Float, sy: Float, pressure: Float) {
+        val target = toDoc(sx, sy)
+        if (active().stabilizer > 0f) {
+            var guard = 0
+            while (guard++ < 40) {
+                val last = raw.lastOrNull() ?: break
+                if (hypot(target[0] - last[0], target[1] - last[1]) < 0.5f) break
+                segment(sx, sy, pressure)
+            }
+        }
+        val n = raw.size
+        if (n == 2) addDense(raw[1]) else if (n >= 3) addDense(raw[n - 1])
     }
 
     private fun isLine(k: Brush) = k == Brush.PEN || k == Brush.DIP || k == Brush.MARKER || k == Brush.FELT
@@ -643,7 +801,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
             if (solid) {
                 pen.color = paint
                 pen.alpha = alpha
-                pen.xfermode = if (alpha < 255) PorterDuffXfermode(PorterDuff.Mode.SRC) else null
+                pen.xfermode = if (alpha < 255) srcMode else null
                 pen.strokeWidth = w
                 pen.strokeCap = if (kind == Brush.MARKER) Paint.Cap.SQUARE else Paint.Cap.ROUND
                 strokeCanvas.drawLine(x0, y0, x1, y1, pen)
@@ -660,6 +818,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
             }
             val r = w / 2 + 2 + if (solid) 0f else set.scatter * w
             dirty.union(min(x0, x1) - r, min(y0, y1) - r, max(x0, x1) + r, max(y0, y1) + r)
+            fresh.union(min(x0, x1) - r, min(y0, y1) - r, max(x0, x1) + r, max(y0, y1) + r)
         }
         return start + whole
     }
@@ -806,7 +965,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         place()
         if (active.locked) return toast("Layer is locked")
         if (!room(count)) return
-        val src = active.cels[frame]
+        val src = real(active.cels[frame])
         while (frame + count >= frames) { layers.forEach { it.cels.add(it.cels.last()) }; frames++ }
         val px = IntArray(side * side)
         src.getPixels(px, 0, side, 0, 0, side, side)
@@ -950,7 +1109,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         val l = Layer(src.name + " copy").also {
             it.visible = src.visible; it.opacity = src.opacity; it.mode = src.mode
             it.alphaLock = src.alphaLock; it.clip = src.clip
-            src.cels.forEach { c -> it.cels.add(copies.getOrPut(c) { copyOf(c) }) }
+            src.cels.toList().forEach { c -> val r = real(c); it.cels.add(copies.getOrPut(r) { copyOf(r) }) }
         }
         layers.add(++current, l)
         changed()
@@ -964,8 +1123,8 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         if (lower.locked || upper.locked) return toast("Unlock both layers first")
         val done = HashMap<Pair<Bitmap, Bitmap>, Bitmap>()
         for (f in 0 until frames) {
-            val a = lower.cels[f]
-            val b = upper.cels[f]
+            val a = real(lower.cels[f])
+            val b = real(upper.cels[f])
             lower.cels[f] = done.getOrPut(a to b) {
                 copyOf(a).also { out ->
                     if (upper.visible) Canvas(out).drawBitmap(b, 0f, 0f,
@@ -1112,7 +1271,10 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     }
 
     private fun release(e: MotionEvent) {
-        if (drawing) return finishStroke()
+        if (drawing) {
+            if (!shaped && !ruler) finishFreehand(e.x, e.y, pressureOf(e, e.pressure))
+            return finishStroke()
+        }
         if (!tap) return
         tap = false
         val (x, y) = toDoc(e.x, e.y).map { floor(it).toInt() }
@@ -1151,6 +1313,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
             val p = toDoc(e.x, e.y)
             startX = p[0]; startY = p[1]
             points.clear()
+            raw.clear()
             stroke.eraseColor(0)
             dirty.setEmpty()
             drawing = true
@@ -1159,6 +1322,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         travelled = 0f
         length = 0f
         points.clear()
+        raw.clear()
         seed = Random.nextInt()
         rng = Random(seed)
         stroke.eraseColor(0)
@@ -1236,9 +1400,10 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (playing) return true
+        val oldRing = Rect(ringArea)
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> begin(e)
-            MotionEvent.ACTION_POINTER_DOWN -> { drawing = false; tap = false; marking = false; dragging = false; gesture(e, false) }
+            MotionEvent.ACTION_DOWN -> { curOn = cursorTool; curX = e.x; curY = e.y; begin(e) }
+            MotionEvent.ACTION_POINTER_DOWN -> { curOn = false; drawing = false; tap = false; marking = false; dragging = false; gesture(e, false) }
             MotionEvent.ACTION_MOVE ->
                 if (e.pointerCount >= 2) gesture(e, span > 0f)
                 else if (marking) {
@@ -1258,13 +1423,29 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
                     for (i in 0 until e.historySize)
                         segment(e.getHistoricalX(i), e.getHistoricalY(i), pressureOf(e, e.getHistoricalPressure(i)))
                     segment(e.x, e.y, pressureOf(e, e.pressure))
+                    curX = e.x; curY = e.y
                 }
             // Re-baseline when a third finger changes which two are tracked.
             MotionEvent.ACTION_POINTER_UP -> if (e.pointerCount > 2) span = 0f
-            MotionEvent.ACTION_UP -> { dragging = false; if (marking) lift() else release(e) }
-            MotionEvent.ACTION_CANCEL -> { drawing = false; marking = false; dragging = false }
+            MotionEvent.ACTION_UP -> { curOn = false; dragging = false; if (marking) lift() else release(e) }
+            MotionEvent.ACTION_CANCEL -> { curOn = false; drawing = false; marking = false; dragging = false }
         }
-        invalidate()
+        val partial = e.actionMasked == MotionEvent.ACTION_MOVE && drawing && !shaped && !ruler && cursorTool && !fresh.isEmpty
+        if (curOn && cursorTool) {
+            val r = ringRadius() + 4f
+            ringArea.set((curX - r).toInt(), (curY - r).toInt(), (curX + r).toInt() + 1, (curY + r).toInt() + 1)
+        } else ringArea.setEmpty()
+        if (partial) {
+            val box = RectF(fresh)
+            view.mapRect(box)
+            val area = Rect()
+            box.roundOut(area)
+            area.union(oldRing)
+            area.union(ringArea)
+            area.inset(-4, -4)
+            invalidate(area)
+        } else invalidate()
+        fresh.setEmpty()
         return true
     }
 }

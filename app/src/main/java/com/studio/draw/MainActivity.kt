@@ -54,7 +54,10 @@ class MainActivity : ComponentActivity() {
         getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("light", v).apply()
     }
 
-    private fun openProject(dir: File, play: Boolean) {
+    private var exportFirst = false
+
+    private fun openProject(dir: File, play: Boolean, export: Boolean = false) {
+        exportFirst = export
         val (w, h) = Projects.dims(dir)
         draw = DrawView(this, dir, w, h, getSharedPreferences("ui", MODE_PRIVATE).getInt("fps", 12))
         if (play) draw.play()
@@ -80,7 +83,7 @@ class MainActivity : ComponentActivity() {
             BackHandler(open != null || gallery) { if (open != null) closeProject() else gallery = false }
             when {
                 open != null -> key(open) { Studio() }
-                gallery -> Gallery(filesDir, { gallery = false }, ::openProject)
+                gallery -> Gallery(filesDir, { gallery = false }) { d, play, export -> openProject(d, play, export) }
                 else -> Home(light, { chooseTheme(!light) }, { settingsOpen = true }) { gallery = true }
             }
         } } }
@@ -162,17 +165,18 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
         }
-        var exporting by remember { mutableStateOf(false) }
+        var exporting by remember { mutableStateOf(exportFirst.also { exportFirst = false }) }
         var rescue by remember { mutableStateOf(draw.recovered) }
         var version by remember { mutableIntStateOf(0) }
         draw.onChange = { version++ }
-        val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
-            if (uri != null) {
-                val ok = runCatching {
-                    contentResolver.openOutputStream(uri)!!.use { check(draw.flatten().compress(Bitmap.CompressFormat.PNG, 100, it)) }
-                }.isSuccess
-                Toast.makeText(this, if (ok) "PNG exported" else "Export failed. Try another folder.", Toast.LENGTH_SHORT).show()
-            }
+        fun exportPng() {
+            val name = "drawing_${System.currentTimeMillis()}.png"
+            val uri = ExportPaths.create(this, "Images", name, "image/png")
+            val ok = uri != null && runCatching {
+                contentResolver.openOutputStream(uri)!!.use { check(draw.flatten().compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                ExportPaths.finish(this, uri)
+            }.isSuccess
+            Toast.makeText(this, if (ok) "Saved to ${ExportPaths.label("Images")}" else "Export failed", Toast.LENGTH_LONG).show()
         }
         var topH by remember { mutableIntStateOf(0) }
         var bottomH by remember { mutableIntStateOf(0) }
@@ -298,7 +302,7 @@ class MainActivity : ComponentActivity() {
                     Box {
                         Round(Icons.AutoMirrored.Filled.ArrowBack, "Menu") { exitMenu = true }
                         DropdownMenu(exitMenu, { exitMenu = false }) {
-                            DropdownMenuItem({ Text("Save image") }, { exitMenu = false; draw.place(); export.launch("drawing.png") },
+                            DropdownMenuItem({ Text("Save image") }, { exitMenu = false; draw.place(); exportPng() },
                                 leadingIcon = { Icon(Icons.Filled.Save, null) })
                             DropdownMenuItem({ Text("Export animation or sprite sheet") }, { exitMenu = false; draw.place(); exporting = true },
                                 leadingIcon = { Icon(Icons.Filled.FileDownload, null) })
@@ -325,7 +329,7 @@ class MainActivity : ComponentActivity() {
                 },
                 dismissButton = { TextButton({ writing = false }) { Text("Cancel") } })
         }
-        if (exporting) ExportDialog(draw, { export.launch("drawing.png") }) { exporting = false }
+        if (exporting) ExportDialog(draw, { exportPng() }) { exporting = false }
         if (rescue) RescueDialog { rescue = false }
         if (tuning) BrushDialog(brush, { brush = it; tool = Tool.BRUSH }, size, alpha, color, settings,
             { settings = it; saveBrush(prefs, brush, it) }) { tuning = false }
@@ -646,7 +650,7 @@ class MainActivity : ComponentActivity() {
                                     val row = draw.layers[i]
                                     val thumb = remember(row, draw.edits, draw.frame) {
                                         val m = maxOf(draw.cw, draw.ch)
-                                        Bitmap.createScaledBitmap(Bitmap.createBitmap(row.cels[draw.frame], 0, 0, draw.cw, draw.ch),
+                                        Bitmap.createScaledBitmap(Bitmap.createBitmap(draw.cel(row, draw.frame), 0, 0, draw.cw, draw.ch),
                                             (64 * draw.cw / m).coerceAtLeast(1), (64 * draw.ch / m).coerceAtLeast(1), true).asImageBitmap()
                                     }
                                     val selected = i == draw.current

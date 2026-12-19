@@ -279,17 +279,24 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
             }.asImageBitmap()
         }
     }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null) {
-            val message = try {
+    fun saveSheet() {
+        val subfolder = "Spritesheets/$safe"
+        val uri = ExportPaths.create(context, subfolder, "$safe.zip", "application/zip")
+        val message = try {
+            if (uri == null) "Export failed" else {
                 context.contentResolver.openOutputStream(uri)!!.use { writeAtlas(it, draw, atlas.getOrThrow(), safe, pngs) }
-            } catch (e: Exception) { "Export failed: ${e.message}" }
-              catch (e: OutOfMemoryError) { "Not enough memory. Lower the scale." }
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-        }
+                ExportPaths.finish(context, uri)
+                "Saved to ${ExportPaths.label(subfolder)}"
+            }
+        } catch (e: Exception) { "Export failed: ${e.message}" }
+          catch (e: OutOfMemoryError) { "Not enough memory. Lower the scale." }
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
-    fun animation(uri: android.net.Uri?, mp4: Boolean) {
-        if (uri == null) return
+    fun animation(mp4: Boolean) {
+        val subfolder = if (mp4) "Video" else "Images"
+        val ext = if (mp4) "mp4" else "gif"
+        val uri = ExportPaths.create(context, subfolder, "$safe.$ext", if (mp4) "video/mp4" else "image/gif")
+        if (uri == null) { Toast.makeText(context, "Export failed", Toast.LENGTH_LONG).show(); return }
         val frames = (0 until draw.frames).map { f ->
             val b = draw.render(f)
             val tw = ((b.width * scale).toInt() / 2 * 2).coerceAtLeast(2)
@@ -307,15 +314,14 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
                     context.contentResolver.openOutputStream(uri)!!.use { o -> temp.inputStream().use { it.copyTo(o) } }
                     temp.delete()
                 } else context.contentResolver.openOutputStream(uri)!!.buffered().use { writeGif(it, frames, fps) }
-                "Exported ${frames.size} frames"
+                ExportPaths.finish(context, uri)
+                "Saved to ${ExportPaths.label(subfolder)}"
             } catch (e: Exception) { "Export failed: ${e.message}" }
             handler.post { Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
         }.start()
     }
-    val gif = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/gif")) { animation(it, false) }
-    val mp4 = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { animation(it, true) }
     AlertDialog(onDismissRequest = close, title = { Text("Export") },
-        confirmButton = { TextButton({ save.launch("$safe.zip") }, enabled = atlas.isSuccess) { Text("Sprite sheet + XML") } },
+        confirmButton = { TextButton({ saveSheet() }, enabled = atlas.isSuccess) { Text("Sprite sheet + XML") } },
         dismissButton = { TextButton(png) { Text("This frame as PNG") } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -345,8 +351,8 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
                 Row { Checkbox(trim, { trim = it }); Text("Trim transparent edges") }
                 Row { Checkbox(pngs, { pngs = it }); Text("Include each frame as PNG") }
                 Row {
-                    TextButton({ gif.launch("$safe.gif") }) { Text("Animated GIF") }
-                    TextButton({ mp4.launch("$safe.mp4") }) { Text("MP4 video") }
+                    TextButton({ animation(false) }) { Text("Animated GIF") }
+                    TextButton({ animation(true) }) { Text("MP4 video") }
                 }
             }
         })
