@@ -1,10 +1,10 @@
-# ModdingStudio 0.13 (Phase 13, not yet compiled or tested)
+# ModdingStudio 0.14 (Phase 14, not yet compiled or tested)
 
 ## Build from a phone
 1. Create a GitHub repository with a README and open a Codespace on it.
-2. Upload ModdingStudio-Phase13.zip into the Codespace, then run:
-   unzip -o ModdingStudio-Phase13.zip && rm ModdingStudio-Phase13.zip && git add -A && git commit -m "Phase 13" && git push
-3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase13-apk.
+2. Upload ModdingStudio-Phase14.zip into the Codespace, then run:
+   unzip -o ModdingStudio-Phase14.zip && rm ModdingStudio-Phase14.zip && git add -A && git commit -m "Phase 14" && git push
+3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase14-apk.
 4. Unzip it and install app-debug.apk.
 
 ## Build on a computer
@@ -51,5 +51,8 @@ QR import reads more fields and reports them; import sprite sheets with XML, ima
 Phase 13: magic wand, radial symmetry, reference image, copy/paste frame, RGB sliders and color history,
 custom XML templates.
 
+Phase 14: New project screen with canvas sizes (square, 256 to 1536), import chooser, Animation settings
+(fps, play mode, onion skin colors and opacity), ibis-style frame menu, sprite sheet import fix.
+
 ## Not built yet
-Rulers, polygon and curve tools, layer masks and folders, canvas size, vector layers, camera, symbols, shape tweens.
+Non-square canvases, rulers, polygon and curve tools, layer masks and folders, vector layers, camera, symbols.

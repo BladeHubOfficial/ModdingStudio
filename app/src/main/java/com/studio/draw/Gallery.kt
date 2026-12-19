@@ -1,6 +1,8 @@
 package com.studio.draw
 
 import android.graphics.BitmapFactory
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -38,8 +40,12 @@ object Projects {
 
     fun frames(p: File) = runCatching { JSONObject(File(p, "doc/anim.json").readText()).getInt("frames") }.getOrDefault(1)
 
-    fun create(files: File, name: String): File {
+    fun sizeOf(p: File): Int = runCatching { File(p, "size.txt").readText().trim().toInt() }.getOrNull()
+        ?: runCatching { JSONObject(File(p, "doc/anim.json").readText()).getInt("size") }.getOrNull() ?: 1024
+
+    fun create(files: File, name: String, side: Int = 1024): File {
         val p = File(files, "projects/${System.currentTimeMillis()}").apply { mkdirs() }
+        File(p, "size.txt").writeText("$side")
         rename(p, name)
         return p
     }
@@ -69,7 +75,7 @@ fun Home(light: Boolean, toggle: () -> Unit, openGallery: () -> Unit) {
         Arrangement.Center, Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(160.dp))
         Text("ModdingStudio", style = MaterialTheme.typography.headlineLarge, color = Color.White)
-        Text("Version 0.13", color = Color.White)
+        Text("Version 0.14", color = Color.White)
         Spacer(Modifier.height(56.dp))
         Circle(Icons.Filled.Brush, "My Gallery", openGallery)
         TextButton(toggle) { Text(if (light) "Switch to dark theme" else "Switch to light theme", color = Color.White) }
@@ -85,6 +91,9 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
     var dialog by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("") }
     val context = LocalContext.current
+    var newMenu by remember { mutableStateOf(false) }
+    var chooser by remember { mutableStateOf(false) }
+    var kind by remember { mutableStateOf("sheet") }
     var pending by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
     var importName by remember { mutableStateOf("Imported") }
     var cols by remember { mutableStateOf("1") }
@@ -115,8 +124,8 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
         }
         val p = selected
         Row(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceBetween) {
-            IconButton({ text = "Untitled ${projects.size + 1}"; dialog = "new" }) { Icon(Icons.Filled.Add, "New project") }
-            IconButton({ picker.launch(arrayOf("*/*")) }) { Icon(Icons.Filled.FolderOpen, "Import files") }
+            IconButton({ newMenu = true }) { Icon(Icons.Filled.Add, "New project") }
+            IconButton({ chooser = true }) { Icon(Icons.Filled.FolderOpen, "Import files") }
             IconButton({ dialog = "info" }, enabled = p != null) { Icon(Icons.Filled.Info, "Details") }
             IconButton({ p?.let { open(it, true) } }, enabled = p != null) { Icon(Icons.Filled.PlayArrow, "Play animation") }
             Box {
@@ -125,8 +134,8 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
                     DropdownMenuItem({ Text("Rename") }, { menu = false; text = Projects.name(p!!); dialog = "rename" })
                     DropdownMenuItem({ Text("Duplicate") }, {
                         menu = false
-                        val copy = Projects.create(files, Projects.name(p!!) + " copy")
-                        listOf("doc", "thumb.png").forEach { File(p, it).let { f -> if (f.exists()) f.copyRecursively(File(copy, it), true) } }
+                        val copy = Projects.create(files, Projects.name(p!!) + " copy", Projects.sizeOf(p))
+                        listOf("doc", "thumb.png", "size.txt").forEach { File(p, it).let { f -> if (f.exists()) f.copyRecursively(File(copy, it), true) } }
                         version++
                     })
                     DropdownMenuItem({ Text("Delete") }, { menu = false; dialog = "delete" })
@@ -135,13 +144,31 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
             TextButton({ p?.let { open(it, false) } }, enabled = p != null) { Text("Edit") }
         }
     }
+    if (newMenu) NewProjectDialog({ side ->
+        newMenu = false
+        open(Projects.create(files, "Untitled ${projects.size + 1}", side), false)
+    }, { newMenu = false; chooser = true }) { newMenu = false }
+    if (chooser) AlertDialog(onDismissRequest = { chooser = false }, title = { Text("Import") },
+        confirmButton = { TextButton({ chooser = false }) { Text("Cancel") } },
+        text = {
+            Column {
+                listOf(
+                    Triple("Sprite sheet (select the image and its XML)", "sheet", arrayOf("*/*")),
+                    Triple("Image (can be cut into frames)", "image", arrayOf("image/*")),
+                    Triple("Animated GIF", "gif", arrayOf("image/gif")),
+                    Triple("Video", "video", arrayOf("video/*")),
+                ).forEach { (label, k, types) ->
+                    TextButton({ chooser = false; kind = k; picker.launch(types) }, Modifier.fillMaxWidth()) { Text(label) }
+                }
+            }
+        })
     if (pending.isNotEmpty()) AlertDialog(onDismissRequest = { pending = emptyList() }, title = { Text("Import") },
         text = {
             Column {
                 Text("Works with images, sprite sheets with a Sparrow/Starling XML (select both files), GIFs, videos, and ZIPs of a sheet and XML. Adobe Animate and ibisPaint project files can't be opened; export a sprite sheet, PNGs, GIF or MP4 from them instead.")
                 OutlinedTextField(importName, { importName = it }, label = { Text("Project name") }, singleLine = true)
-                Text("Slice a single image into frames:")
-                Row {
+                if (kind == "image") Text("Slice a single image into frames:")
+                if (kind == "image") Row {
                     OutlinedTextField(cols, { cols = it }, Modifier.weight(1f).padding(end = 4.dp), label = { Text("Columns") }, singleLine = true)
                     OutlinedTextField(rows, { rows = it }, Modifier.weight(1f), label = { Text("Rows") }, singleLine = true)
                 }
@@ -171,7 +198,7 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
             val p = selected
             if (dialog == "new" || dialog == "rename") OutlinedTextField(text, { text = it }, label = { Text("Name") })
             else if (p != null) Text(if (dialog == "delete") "${Projects.name(p)} will be permanently deleted."
-                else "${Projects.name(p)}\n1024 x 1024, ${Projects.frames(p)} frames\nChanged ${java.util.Date(p.lastModified())}")
+                else "${Projects.name(p)}\n${Projects.sizeOf(p)} x ${Projects.sizeOf(p)}, ${Projects.frames(p)} frames\nChanged ${java.util.Date(p.lastModified())}")
         },
         confirmButton = {
             TextButton({
@@ -184,4 +211,45 @@ fun Gallery(files: File, back: () -> Unit, open: (File, Boolean) -> Unit) {
             }) { Text(if (dialog == "delete") "Delete" else "OK") }
         },
         dismissButton = { TextButton({ dialog = "" }) { Text("Cancel") } })
+}
+
+@Composable
+fun NewProjectDialog(create: (Int) -> Unit, onImport: () -> Unit, close: () -> Unit) {
+    var custom by remember { mutableStateOf("1024") }
+    Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxWidth().padding(8.dp), MaterialTheme.shapes.large) {
+            Column(Modifier.padding(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("New", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleLarge)
+                    IconButton(close) { Icon(Icons.Filled.Close, "Close") }
+                }
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+                    Row(Modifier.fillMaxWidth().clickable(onClick = onImport).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.FolderOpen, null)
+                        Column(Modifier.padding(start = 16.dp)) {
+                            Text("Import…")
+                            Text("Sprite sheet, video, image or GIF", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    HorizontalDivider()
+                    Text("Illustration", Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Crop, null)
+                        Text("Custom", Modifier.weight(1f).padding(start = 16.dp))
+                        OutlinedTextField(custom, { custom = it.filter { c -> c.isDigit() }.take(4) }, Modifier.width(100.dp), singleLine = true)
+                        TextButton({ create((custom.toIntOrNull() ?: 1024).coerceIn(128, 1536)) }) { Text("Create") }
+                    }
+                    listOf("Sprite" to 256, "Sprite" to 512, "SD" to 768, "Standard" to 1024, "HD" to 1280, "Large" to 1536).forEach { (label, side) ->
+                        Row(Modifier.fillMaxWidth().clickable { create(side) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.CropSquare, null)
+                            Text("1 : 1 ($label)", Modifier.weight(1f).padding(start = 16.dp))
+                            Text("$side x $side")
+                        }
+                    }
+                    Text("Canvases are square for now. Larger sizes allow fewer frames.", Modifier.padding(14.dp),
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
 }

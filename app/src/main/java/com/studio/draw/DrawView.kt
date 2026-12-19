@@ -23,14 +23,12 @@ import java.util.concurrent.Executors
 import java.io.FileOutputStream
 import kotlin.math.*
 
-private const val SIZE = 1024
-private const val MAX_CELS = 80
 private const val UNDO_LIMIT = 160L * 1024 * 1024
 
 enum class Tool { BRUSH, ERASER, FILL, PICK, LINE, RECT, OVAL, BOX, LASSO, GRADIENT, WAND }
 enum class Brush(val label: String) { PEN("Pen"), DIP("Dip pen"), PENCIL("Pencil"), MARKER("Marker"), FELT("Felt-tip pen"), CRAYON("Crayon"), CHALK("Chalk"), AIR("Airbrush"), WATERCOLOR("Watercolor") }
 
-private fun blankCel() = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+private fun blankCel(side: Int) = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
 
 class Layer(initialName: String) {
     // One entry per frame. A held frame repeats the same bitmap.
@@ -53,7 +51,7 @@ data class BrushSettings(
     val spacing: Float = 0.12f, val hardness: Float = 0.3f, val stabilizer: Float = 0f,
 )
 
-class DrawView(context: Context, private val root: File) : View(context) {
+class DrawView(context: Context, private val root: File, val side: Int) : View(context) {
     var tool = Tool.BRUSH
     var brush = Brush.PEN
     val layers = mutableListOf<Layer>()
@@ -73,10 +71,14 @@ class DrawView(context: Context, private val root: File) : View(context) {
     private val tick = object : Runnable {
         override fun run() {
             if (!playing) return
-            if (frame == frames - 1 && !loop) playing = false else {
-                frame = (frame + 1) % frames
-                postDelayed(this, 1000L / fps)
-            }
+            var done = false
+            if (playMode == 1 && frames > 1) {
+                if (direction > 0 && frame == frames - 1) direction = -1 else if (direction < 0 && frame == 0) direction = 1
+                frame += direction
+            } else if (frame == frames - 1) {
+                if (playMode == 2) done = true else frame = 0
+            } else frame++
+            if (done) playing = false else postDelayed(this, 1000L / fps)
             if (!playing) player?.pause() else if (frame == 0) player?.seekTo(0)
             changed()
         }
@@ -94,7 +96,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     fun thumbnail(f: Int): Bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { out ->
         val c = Canvas(out)
         c.drawColor(Color.WHITE)
-        c.scale(96f / SIZE, 96f / SIZE)
+        c.scale(96f / side, 96f / side)
         layers.forEach { l ->
             if (l.visible) c.drawBitmap(l.cels[f], 0f, 0f,
                 Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (l.opacity * 255).toInt(); blendMode = l.mode })
@@ -111,6 +113,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     fun play() {
         place()
         playing = !playing
+        direction = 1
         removeCallbacks(tick)
         if (playing) { player?.seekTo((frame * 1000L / fps).toInt()); player?.start() } else player?.pause()
         if (playing) {
@@ -123,8 +126,8 @@ class DrawView(context: Context, private val root: File) : View(context) {
     fun isKey(f: Int) = f == 0 || active.cels[f] !== active.cels[f - 1]
 
     private fun room(extra: Int): Boolean {
-        val ok = layers.sumOf { it.cels.distinct().size } + extra <= MAX_CELS
-        if (!ok) toast("Drawing limit reached ($MAX_CELS)")
+        val ok = layers.sumOf { it.cels.distinct().size } + extra <= maxCels
+        if (!ok) toast("Drawing limit reached ($maxCels)")
         return ok
     }
 
@@ -158,7 +161,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
         if (active.locked) return toast("Layer is locked")
         if (!room(1)) return
         val old = active.cels[frame]
-        val new = if (blank) blankCel() else copyOf(old)
+        val new = if (blank) blankCel(side) else copyOf(old)
         var i = frame
         while (i < frames && active.cels[i] === old) active.cels[i++] = new
         changed()
@@ -191,6 +194,14 @@ class DrawView(context: Context, private val root: File) : View(context) {
     var settings = BrushSettings()
     var mirror = false
     var grid = false
+    private val maxCels get() = (80L * 1024 * 1024 / (side.toLong() * side)).toInt().coerceIn(12, 160)
+    var playMode = 0
+    var onionMode = 1
+    var onionFirst = 50
+    var onionLast = 25
+    var pastColor = Color.RED
+    var futureColor = Color.GREEN
+    private var direction = 1
     var radial = 0
     var reference: Bitmap? = null
     var referenceAlpha = 100
@@ -223,7 +234,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     private var length = 0f
     private var seed = 0
     private var rng = Random(0)
-    private val stroke = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+    private val stroke = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
     private val strokeCanvas = Canvas(stroke)
     private val dab = Paint(Paint.ANTI_ALIAS_FLAG)
     private var travelled = 0f
@@ -264,6 +275,13 @@ class DrawView(context: Context, private val root: File) : View(context) {
             val json = JSONObject(File(source, "anim.json").readText())
             frames = json.getInt("frames")
             fps = json.getInt("fps")
+            playMode = json.optInt("play", 0)
+            onionMode = json.optInt("onion", 1)
+            onionRange = json.optInt("onionN", 1)
+            onionFirst = json.optInt("onionA", 50)
+            onionLast = json.optInt("onionB", 25)
+            pastColor = json.optInt("past", Color.RED)
+            futureColor = json.optInt("future", Color.GREEN)
             val list = json.getJSONArray("layers")
             val cache = mutableMapOf<String, Bitmap>()
             for (i in 0 until list.length()) {
@@ -286,7 +304,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
                 layers.add(l)
             }
         }.onFailure { layers.clear(); frames = 1; written.clear() }
-        if (layers.isEmpty()) layers.add(Layer("Layer 1").also { it.cels.add(blankCel()) })
+        if (layers.isEmpty()) layers.add(Layer("Layer 1").also { it.cels.add(blankCel(side)) })
         current = layers.lastIndex
         start()
         File(root, "audio.txt").takeIf { it.exists() }?.let { setAudio(Uri.parse(it.readText())) }
@@ -301,7 +319,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
         if (player == null) toast("Couldn't open that audio") else note.writeText(uri.toString())
     }
 
-    private fun load(f: File) = blankCel().also { cel ->
+    private fun load(f: File) = blankCel(side).also { cel ->
         BitmapFactory.decodeFile(f.path)!!.let { Canvas(cel).drawBitmap(it, 0f, 0f, null); it.recycle() }
     }
 
@@ -330,7 +348,9 @@ class DrawView(context: Context, private val root: File) : View(context) {
         }
         changedCels.clear()
         written.retainAll(used)
-        val manifest = JSONObject().put("frames", frames).put("fps", fps).put("layers", list).toString()
+        val manifest = JSONObject().put("frames", frames).put("fps", fps).put("size", side).put("play", playMode).put("onion", onionMode)
+            .put("onionN", onionRange).put("onionA", onionFirst).put("onionB", onionLast).put("past", pastColor).put("future", futureColor)
+            .put("layers", list).toString()
         io.execute {
             runCatching {
                 dir.mkdirs()
@@ -346,7 +366,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
         removeCallbacks(tick)
         save()
         File(root, "thumb.png").outputStream().use {
-            val full = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+            val full = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
             Canvas(full).apply { drawColor(Color.WHITE); drawBitmap(render(0), 0f, 0f, null) }
             Bitmap.createScaledBitmap(full, 256, 256, true).compress(Bitmap.CompressFormat.PNG, 100, it)
         }
@@ -419,7 +439,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
         var n = layers.size + 1
         while (layers.any { it.name == "Layer $n" }) n++
         if (!room(1)) return
-        val blank = blankCel()
+        val blank = blankCel(side)
         layers.add(++current, Layer("Layer $n").also { l -> repeat(frames) { l.cels.add(blank) } })
         invalidate()
     }
@@ -452,14 +472,14 @@ class DrawView(context: Context, private val root: File) : View(context) {
             if (!l.clip) base = l
             if (!l.visible) return@forEach
             val group = Paint().apply { alpha = (l.opacity * 255).toInt(); blendMode = l.mode }
-            canvas.saveLayer(0f, 0f, SIZE.toFloat(), SIZE.toFloat(), group)
+            canvas.saveLayer(0f, 0f, side.toFloat(), side.toFloat(), group)
             canvas.drawBitmap(l.bitmap, 0f, 0f, null)
             val held = lifted
             if (live && held != null && held.target === l.bitmap) canvas.drawBitmap(held.image, held.matrix, smooth)
             if (live && drawing && l == active) {
                 canvas.drawBitmap(stroke, 0f, 0f, compositePaint())
                 if (mirror) canvas.drawBitmap(stroke, flip(), compositePaint())
-                for (k in 1 until radial) canvas.drawBitmap(stroke, Matrix().apply { setRotate(360f * k / radial, SIZE / 2f, SIZE / 2f) }, compositePaint())
+                for (k in 1 until radial) canvas.drawBitmap(stroke, Matrix().apply { setRotate(360f * k / radial, side / 2f, side / 2f) }, compositePaint())
             }
             if (l.clip && under != null) canvas.drawBitmap(under.bitmap, 0f, 0f, clipPaint)
             canvas.restore()
@@ -472,13 +492,13 @@ class DrawView(context: Context, private val root: File) : View(context) {
         layers.forEach { if (it.visible && it.cels[f] !== it.bitmap) canvas.drawBitmap(it.cels[f], 0f, 0f, paint) }
     }
 
-    fun flatten(): Bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888).also { compose(Canvas(it)) }
+    fun flatten(): Bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).also { compose(Canvas(it)) }
 
     fun fit() {
         if (width == 0 || height == 0) return
-        val s = min(width, height) / SIZE.toFloat() * 0.95f
+        val s = min(width, height) / side.toFloat() * 0.95f
         view.setScale(s, s)
-        view.postTranslate((width - SIZE * s) / 2, (height - SIZE * s) / 2)
+        view.postTranslate((width - side * s) / 2, (height - side * s) / 2)
         invalidate()
     }
 
@@ -499,27 +519,29 @@ class DrawView(context: Context, private val root: File) : View(context) {
         canvas.drawColor(backdrop)
         canvas.save()
         canvas.concat(view)
-        canvas.clipRect(0, 0, SIZE, SIZE)
-        canvas.drawRect(0f, 0f, SIZE.toFloat(), SIZE.toFloat(), paper)
-        if (onion && !playing) {
+        canvas.clipRect(0, 0, side, side)
+        canvas.drawRect(0f, 0f, side.toFloat(), side.toFloat(), paper)
+        if (onionMode != 0 && !playing) {
             for (k in onionRange downTo 1) {
-                ghost(canvas, frame - k, Color.RED, onionAlpha / k)
-                ghost(canvas, frame + k, Color.GREEN, onionAlpha / k)
+                val level = onionFirst + (onionLast - onionFirst) * (k - 1) / max(onionRange - 1, 1)
+                val a = 255 * level / 100
+                if (onionMode != 3) ghost(canvas, frame - k, pastColor, a)
+                if (onionMode != 2) ghost(canvas, frame + k, futureColor, a)
             }
         }
         compose(canvas, true)
         reference?.let { r ->
-            val s = min(SIZE.toFloat() / r.width, SIZE.toFloat() / r.height)
+            val s = min(side.toFloat() / r.width, side.toFloat() / r.height)
             refPaint.alpha = referenceAlpha
             canvas.save()
-            canvas.translate((SIZE - r.width * s) / 2f, (SIZE - r.height * s) / 2f)
+            canvas.translate((side - r.width * s) / 2f, (side - r.height * s) / 2f)
             canvas.scale(s, s)
             canvas.drawBitmap(r, 0f, 0f, refPaint)
             canvas.restore()
         }
-        if (grid) for (i in 0..SIZE step 64) {
-            canvas.drawLine(i.toFloat(), 0f, i.toFloat(), SIZE.toFloat(), gridPaint)
-            canvas.drawLine(0f, i.toFloat(), SIZE.toFloat(), i.toFloat(), gridPaint)
+        if (grid) for (i in 0..side step 64) {
+            canvas.drawLine(i.toFloat(), 0f, i.toFloat(), side.toFloat(), gridPaint)
+            canvas.drawLine(0f, i.toFloat(), side.toFloat(), i.toFloat(), gridPaint)
         }
         if (marking) canvas.drawPath(outline, guide)
         lifted?.let {
@@ -621,17 +643,17 @@ class DrawView(context: Context, private val root: File) : View(context) {
         if (mirror) {
             val copy = stroke.copy(Bitmap.Config.ARGB_8888, false)
             strokeCanvas.drawBitmap(copy, flip(), null)
-            dirty.union(SIZE - dirty.right, dirty.top, SIZE - dirty.left, dirty.bottom)
+            dirty.union(side - dirty.right, dirty.top, side - dirty.left, dirty.bottom)
         }
         if (radial > 1) {
             val copy = stroke.copy(Bitmap.Config.ARGB_8888, false)
-            for (k in 1 until radial) strokeCanvas.drawBitmap(copy, Matrix().apply { setRotate(360f * k / radial, SIZE / 2f, SIZE / 2f) }, null)
-            dirty.set(0f, 0f, SIZE.toFloat(), SIZE.toFloat())
+            for (k in 1 until radial) strokeCanvas.drawBitmap(copy, Matrix().apply { setRotate(360f * k / radial, side / 2f, side / 2f) }, null)
+            dirty.set(0f, 0f, side.toFloat(), side.toFloat())
         }
         commit()
     }
 
-    private fun flip() = Matrix().apply { setScale(-1f, 1f, SIZE / 2f, 0f) }
+    private fun flip() = Matrix().apply { setScale(-1f, 1f, side / 2f, 0f) }
 
     private fun shape(sx: Float, sy: Float) {
         val (x, y) = toDoc(sx, sy).let { it[0] to it[1] }
@@ -645,7 +667,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
             Tool.RECT -> strokeCanvas.drawRect(box, pen)
             Tool.GRADIENT -> {
                 val c = color
-                strokeCanvas.drawRect(0f, 0f, SIZE.toFloat(), SIZE.toFloat(), Paint().apply {
+                strokeCanvas.drawRect(0f, 0f, side.toFloat(), side.toFloat(), Paint().apply {
                     shader = LinearGradient(startX, startY, x, y, c, c and 0xFFFFFF, Shader.TileMode.CLAMP)
                 })
             }
@@ -653,7 +675,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
         }
         dirty.set(box)
         dirty.inset(-brushSize, -brushSize)
-        if (tool == Tool.GRADIENT) dirty.set(0f, 0f, SIZE.toFloat(), SIZE.toFloat())
+        if (tool == Tool.GRADIENT) dirty.set(0f, 0f, side.toFloat(), side.toFloat())
     }
 
     private fun lift() {
@@ -661,7 +683,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
         outline.close()
         val bounds = RectF().also { outline.computeBounds(it, true) }
         val r = Rect().also { bounds.roundOut(it) }
-        if (!r.intersect(0, 0, SIZE, SIZE) || r.width() < 4 || r.height() < 4) return
+        if (!r.intersect(0, 0, side, side) || r.width() < 4 || r.height() < 4) return
         val before = active.bitmap.copy(Bitmap.Config.ARGB_8888, false)
         val image = Bitmap.createBitmap(r.width(), r.height(), Bitmap.Config.ARGB_8888)
         Canvas(image).apply {
@@ -723,10 +745,10 @@ class DrawView(context: Context, private val root: File) : View(context) {
     fun float(image: Bitmap) {
         place()
         if (!writable()) return
-        val s = min(1f, SIZE * 0.9f / max(image.width, image.height))
+        val s = min(1f, side * 0.9f / max(image.width, image.height))
         val m = Matrix().apply {
             setScale(s, s)
-            postTranslate((SIZE - image.width * s) / 2, (SIZE - image.height * s) / 2)
+            postTranslate((side - image.width * s) / 2, (side - image.height * s) / 2)
         }
         lifted = Lifted(active, active.bitmap, active.bitmap.copy(Bitmap.Config.ARGB_8888, false), image, m)
         changed()
@@ -752,12 +774,12 @@ class DrawView(context: Context, private val root: File) : View(context) {
         if (!room(count)) return
         val src = active.cels[frame]
         while (frame + count >= frames) { layers.forEach { it.cels.add(it.cels.last()) }; frames++ }
-        val px = IntArray(SIZE * SIZE)
-        src.getPixels(px, 0, SIZE, 0, 0, SIZE, SIZE)
-        var l = SIZE; var t = SIZE; var r = -1; var u = -1
-        for (i in px.indices) if (px[i] ushr 24 != 0) { l = min(l, i % SIZE); r = max(r, i % SIZE); t = min(t, i / SIZE); u = max(u, i / SIZE) }
-        val cx = if (r < 0) SIZE / 2f else (l + r) / 2f
-        val cy = if (r < 0) SIZE / 2f else (t + u) / 2f
+        val px = IntArray(side * side)
+        src.getPixels(px, 0, side, 0, 0, side, side)
+        var l = side; var t = side; var r = -1; var u = -1
+        for (i in px.indices) if (px[i] ushr 24 != 0) { l = min(l, i % side); r = max(r, i % side); t = min(t, i / side); u = max(u, i / side) }
+        val cx = if (r < 0) side / 2f else (l + r) / 2f
+        val cy = if (r < 0) side / 2f else (t + u) / 2f
         for (i in 1..count) {
             val k = i / count.toFloat()
             val e = when (ease) { 1 -> k * k; 2 -> 1 - (1 - k) * (1 - k); 3 -> k * k * (3 - 2 * k); else -> k }
@@ -768,7 +790,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
                 postTranslate(dx * e, dy * e)
             }
             val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (255 * (1 + (endAlpha - 1) * e)).toInt().coerceIn(0, 255) }
-            active.cels[frame + i] = blankCel().also { Canvas(it).drawBitmap(src, m, paint) }
+            active.cels[frame + i] = blankCel(side).also { Canvas(it).drawBitmap(src, m, paint) }
         }
         changed()
     }
@@ -778,39 +800,39 @@ class DrawView(context: Context, private val root: File) : View(context) {
         if (!writable()) return
         val src = active.bitmap
         val before = src.copy(Bitmap.Config.ARGB_8888, false)
-        val px = IntArray(SIZE * SIZE)
-        before.getPixels(px, 0, SIZE, 0, 0, SIZE, SIZE)
-        val seed = px[y * SIZE + x]
+        val px = IntArray(side * side)
+        before.getPixels(px, 0, side, 0, 0, side, side)
+        val seed = px[y * side + x]
         fun near(c: Int) = abs((c ushr 24) - (seed ushr 24)) + abs(Color.red(c) - Color.red(seed)) +
             abs(Color.green(c) - Color.green(seed)) + abs(Color.blue(c) - Color.blue(seed)) <= 64
         val mask = BooleanArray(px.size)
         val queue = IntArray(px.size)
         var head = 0
         var tail = 0
-        queue[tail++] = y * SIZE + x
+        queue[tail++] = y * side + x
         mask[queue[0]] = true
-        var l = SIZE; var t = SIZE; var r = -1; var u = -1
+        var l = side; var t = side; var r = -1; var u = -1
         while (head < tail) {
             val i = queue[head++]
-            val cx = i % SIZE
-            val cy = i / SIZE
+            val cx = i % side
+            val cy = i / side
             l = min(l, cx); r = max(r, cx); t = min(t, cy); u = max(u, cy)
             fun visit(n: Int) { if (!mask[n] && near(px[n])) { mask[n] = true; queue[tail++] = n } }
             if (cx > 0) visit(i - 1)
-            if (cx < SIZE - 1) visit(i + 1)
-            if (cy > 0) visit(i - SIZE)
-            if (cy < SIZE - 1) visit(i + SIZE)
+            if (cx < side - 1) visit(i + 1)
+            if (cy > 0) visit(i - side)
+            if (cy < side - 1) visit(i + side)
         }
         val w = r - l + 1
         val h = u - t + 1
         val out = IntArray(w * h)
         for (yy in 0 until h) for (xx in 0 until w) {
-            val i = (t + yy) * SIZE + l + xx
+            val i = (t + yy) * side + l + xx
             if (mask[i]) { out[yy * w + xx] = px[i]; px[i] = 0 }
         }
         val image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         image.setPixels(out, 0, w, 0, 0, w, h)
-        src.setPixels(px, 0, SIZE, 0, 0, SIZE, SIZE)
+        src.setPixels(px, 0, side, 0, 0, side, side)
         lifted = Lifted(active, src, before, image, Matrix().apply { setTranslate(l.toFloat(), t.toFloat()) })
         changed()
     }
@@ -887,7 +909,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     fun blur(radius: Int) = editLayer { b, c ->
-        val n = SIZE
+        val n = side
         val px = IntArray(n * n)
         b.getPixels(px, 0, n, 0, 0, n, n)
         val ch = Array(4) { FloatArray(n * n) }
@@ -969,19 +991,19 @@ class DrawView(context: Context, private val root: File) : View(context) {
     }
 
     private fun fill(x: Int, y: Int) {
-        val flat = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        val flat = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
         Canvas(flat).apply { drawColor(Color.WHITE); compose(this) }
-        val px = IntArray(SIZE * SIZE)
-        flat.getPixels(px, 0, SIZE, 0, 0, SIZE, SIZE)
+        val px = IntArray(side * side)
+        flat.getPixels(px, 0, side, 0, 0, side, side)
         flat.recycle()
-        val seed = px[y * SIZE + x]
+        val seed = px[y * side + x]
         fun near(c: Int) = abs(Color.red(c) - Color.red(seed)) + abs(Color.green(c) - Color.green(seed)) +
             abs(Color.blue(c) - Color.blue(seed)) <= 96
         val out = IntArray(px.size)
         val queue = IntArray(px.size)
         var head = 0
         var tail = 0
-        queue[tail++] = y * SIZE + x
+        queue[tail++] = y * side + x
         out[queue[0]] = color
         while (head < tail) {
             val i = queue[head++]
@@ -990,13 +1012,13 @@ class DrawView(context: Context, private val root: File) : View(context) {
                 out[n] = color // edge pixels are painted too, to cover anti-aliasing
                 if (near(px[n])) queue[tail++] = n
             }
-            if (i % SIZE > 0) visit(i - 1)
-            if (i % SIZE < SIZE - 1) visit(i + 1)
-            if (i >= SIZE) visit(i - SIZE)
-            if (i < px.size - SIZE) visit(i + SIZE)
+            if (i % side > 0) visit(i - 1)
+            if (i % side < side - 1) visit(i + 1)
+            if (i >= side) visit(i - side)
+            if (i < px.size - side) visit(i + side)
         }
-        stroke.setPixels(out, 0, SIZE, 0, 0, SIZE, SIZE)
-        dirty.set(0f, 0f, SIZE.toFloat(), SIZE.toFloat())
+        stroke.setPixels(out, 0, side, 0, 0, side, side)
+        dirty.set(0f, 0f, side.toFloat(), side.toFloat())
         commit()
     }
 
@@ -1005,7 +1027,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
         if (!tap) return
         tap = false
         val (x, y) = toDoc(e.x, e.y).map { floor(it).toInt() }
-        if (x !in 0 until SIZE || y !in 0 until SIZE) return
+        if (x !in 0 until side || y !in 0 until side) return
         if (tool == Tool.PICK) {
             val one = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
             Canvas(one).apply { drawColor(Color.WHITE); translate(-x.toFloat(), -y.toFloat()); compose(this) }
@@ -1062,7 +1084,7 @@ class DrawView(context: Context, private val root: File) : View(context) {
     private fun commit() {
         drawing = false
         val r = Rect().also { dirty.roundOut(it) }
-        if (!r.intersect(0, 0, SIZE, SIZE)) return
+        if (!r.intersect(0, 0, side, side)) return
         undos.addLast(Patch(active, active.bitmap, r.left, r.top, Bitmap.createBitmap(active.bitmap, r.left, r.top, r.width(), r.height())))
         redos.clear()
         while (undos.size > 1 && undos.sumOf { it.pixels.byteCount.toLong() } > UNDO_LIMIT) undos.removeFirst()

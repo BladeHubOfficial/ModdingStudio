@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openProject(dir: File, play: Boolean) {
-        draw = DrawView(this, dir)
+        draw = DrawView(this, dir, Projects.sizeOf(dir))
         if (play) draw.play()
         project = dir
     }
@@ -174,8 +174,6 @@ class MainActivity : ComponentActivity() {
                 Row(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceBetween) {
                     Round(Icons.AutoMirrored.Filled.Undo, "Undo") { draw.undo() }
                     Round(Icons.AutoMirrored.Filled.Redo, "Redo") { draw.redo() }
-                    Round(Icons.Filled.FormatColorFill, "Fill", tool == Tool.FILL) { tool = Tool.FILL }
-                    Round(Icons.Filled.Colorize, "Eyedropper", tool == Tool.PICK) { tool = Tool.PICK }
                     Round(Icons.Filled.FitScreen, "Fit canvas") { draw.fit() }
                     Round(Icons.Filled.FileDownload, "Export") { draw.place(); exporting = true }
                     Round(Icons.Filled.Shield, "AntiCrash Undo") { rescue = true }
@@ -202,7 +200,7 @@ class MainActivity : ComponentActivity() {
                     TextButton({ draw.copySelection() }) { Text("Copy") }
                     TextButton({ draw.erase() }) { Text("Delete") }
                 }
-                if (panels) Frames(draw.frame, draw.frames, draw.edits, draw.playing)
+                if (panels) Frames(draw.frame, draw.frames, draw.edits, draw.playing) { draw.place(); exporting = true }
                 Row(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     val erasing = tool == Tool.ERASER
                     Round(if (erasing) Icons.Filled.AutoFixNormal else Icons.Filled.SwapHoriz, "Switch brush and eraser", erasing) {
@@ -386,9 +384,11 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Frames(frame: Int, frames: Int, edits: Int, playing: Boolean) {
+    private fun Frames(frame: Int, frames: Int, edits: Int, playing: Boolean, export: () -> Unit) {
         var menu by remember { mutableStateOf(false) }
         var tweening by remember { mutableStateOf(false) }
+        var settings by remember { mutableStateOf(false) }
+        var clipSettings by remember { mutableStateOf(false) }
         val audio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 runCatching { contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -396,6 +396,17 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (tweening) TweenDialog(draw) { tweening = false }
+        if (settings) AnimationDialog { settings = false }
+        if (clipSettings) ListDialog("Drawing clip settings", listOf(
+            "Hold frame" to { draw.addHold() },
+            "Keyframe" to { draw.key(false) },
+            "Blank keyframe" to { draw.key(true) },
+            "Move left" to { draw.moveFrame(-1) },
+            "Move right" to { draw.moveFrame(1) },
+            "Copy frame" to { draw.copyFrame() },
+            "Paste frame" to { draw.pasteFrame() },
+            "Motion tween…" to { tweening = true },
+        )) { clipSettings = false }
         Column(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp)) {
             Text("${frame + 1}/$frames", style = MaterialTheme.typography.labelSmall)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -411,30 +422,21 @@ class MainActivity : ComponentActivity() {
                 Box {
                     Round(Icons.Filled.MoreVert, "Frame options") { menu = true }
                     DropdownMenu(menu && !playing, { menu = false }) {
-                        val options = listOf<Pair<String, () -> Unit>>(
-                            "Motion tween…" to { tweening = true },
-                            "Import audio…" to { audio.launch(arrayOf("audio/*")) },
-                            (if (draw.hasAudio) "Remove audio" else "No audio loaded") to { draw.setAudio(null) },
-                            "Copy frame" to { draw.copyFrame() },
-                            "Paste frame" to { draw.pasteFrame() },
-                            "Hold frame" to { draw.addHold() },
-                            "Keyframe" to { draw.key(false) },
-                            "Blank keyframe" to { draw.key(true) },
-                            "Duplicate" to { draw.duplicateFrame() },
-                            "Move left" to { draw.moveFrame(-1) },
-                            "Move right" to { draw.moveFrame(1) },
-                            "Delete frame" to { draw.deleteFrame() },
-                            (if (draw.loop) "Loop: on" else "Loop: off") to { draw.loop = !draw.loop },
-                            (if (draw.onion) "Onion skin: on" else "Onion skin: off") to { draw.onion = !draw.onion },
-                            "Onion opacity +" to { draw.onionAlpha = (draw.onionAlpha + 20).coerceAtMost(200) },
-                            "Onion opacity −" to { draw.onionAlpha = (draw.onionAlpha - 20).coerceAtLeast(20) },
-                            "Onion frames: ${draw.onionRange}" to { draw.onionRange = draw.onionRange % 3 + 1 },
-                            "Faster (${draw.fps} fps)" to { draw.fps = (draw.fps + 1).coerceAtMost(30) },
-                            "Slower (${draw.fps} fps)" to { draw.fps = (draw.fps - 1).coerceAtLeast(1) },
-                        )
-                        options.forEach { (name, run) ->
-                            DropdownMenuItem({ Text(name) }, { menu = false; run(); draw.changed() })
-                        }
+                        DropdownMenuItem({ Text("Animation settings") }, { menu = false; settings = true },
+                            leadingIcon = { Icon(Icons.Filled.Settings, null) })
+                        DropdownMenuItem({ Text(if (draw.hasAudio) "Remove audio track" else "Add audio track") },
+                            { menu = false; if (draw.hasAudio) draw.setAudio(null) else audio.launch(arrayOf("audio/*")) },
+                            leadingIcon = { Icon(Icons.Filled.Add, null) })
+                        DropdownMenuItem({ Text("Export animation or sprite sheet") }, { menu = false; export() },
+                            leadingIcon = { Icon(Icons.Filled.FileDownload, null) })
+                        Text("Manipulate clip", Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp),
+                            style = MaterialTheme.typography.labelLarge)
+                        DropdownMenuItem({ Text("Drawing clip settings") }, { menu = false; clipSettings = true },
+                            leadingIcon = { Icon(Icons.Filled.Tune, null) })
+                        DropdownMenuItem({ Text("Duplicate drawing clip") }, { menu = false; draw.duplicateFrame() },
+                            leadingIcon = { Icon(Icons.Filled.ContentCopy, null) })
+                        DropdownMenuItem({ Text("Delete drawing clip") }, { menu = false; draw.deleteFrame() },
+                            leadingIcon = { Icon(Icons.Filled.Delete, null) })
                     }
                 }
             }
@@ -502,6 +504,54 @@ class MainActivity : ComponentActivity() {
                 }, label = { Text("HEX") }, singleLine = true)
             }
         })
+    }
+
+    @Composable
+    private fun AnimationDialog(close: () -> Unit) {
+        var fps by remember { mutableIntStateOf(draw.fps) }
+        var mode by remember { mutableIntStateOf(draw.playMode) }
+        var onion by remember { mutableIntStateOf(draw.onionMode) }
+        var count by remember { mutableIntStateOf(draw.onionRange) }
+        var first by remember { mutableIntStateOf(draw.onionFirst) }
+        var last by remember { mutableIntStateOf(draw.onionLast) }
+        var past by remember { mutableIntStateOf(draw.pastColor) }
+        var future by remember { mutableIntStateOf(draw.futureColor) }
+        var picking by remember { mutableIntStateOf(0) }
+        fun apply() {
+            draw.fps = fps; draw.playMode = mode; draw.onionMode = onion; draw.onionRange = count
+            draw.onionFirst = first; draw.onionLast = last; draw.pastColor = past; draw.futureColor = future
+            draw.changed()
+        }
+        if (picking == 1) ColorDialog(Color(past), { past = it.toArgb(); apply() }) { picking = 0 }
+        if (picking == 2) ColorDialog(Color(future), { future = it.toArgb(); apply() }) { picking = 0 }
+        AlertDialog(onDismissRequest = { apply(); close() }, title = { Text("Animation") },
+            confirmButton = { TextButton({ apply(); close() }) { Text("Done") } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Frames per second")
+                    Stepper("$fps", fps.toFloat(), 1f..60f, 1f) { fps = it.toInt(); apply() }
+                    Text("Play options")
+                    Row { listOf("Loop", "Ping-pong", "Once").forEachIndexed { i, name ->
+                        FilterChip(mode == i, { mode = i; apply() }, { Text(name) }, Modifier.padding(end = 4.dp)) } }
+                    Text("Onion skin: display mode")
+                    Row { listOf("None", "Both", "Past", "Future").forEachIndexed { i, name ->
+                        FilterChip(onion == i, { onion = i; apply() }, { Text(name) }, Modifier.padding(end = 4.dp)) } }
+                    Text("Number of onion skins")
+                    Stepper("$count", count.toFloat(), 1f..5f, 1f) { count = it.toInt(); apply() }
+                    Text("First opacity")
+                    Stepper("$first%", first.toFloat(), 0f..100f, 5f) { first = it.toInt(); apply() }
+                    Text("Last opacity")
+                    Stepper("$last%", last.toFloat(), 0f..100f, 5f) { last = it.toInt(); apply() }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Past color", Modifier.weight(1f))
+                        Box(Modifier.size(44.dp, 28.dp).background(Color(past)).border(1.dp, Color.Gray).clickable { picking = 1 })
+                    }
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Future color", Modifier.weight(1f))
+                        Box(Modifier.size(44.dp, 28.dp).background(Color(future)).border(1.dp, Color.Gray).clickable { picking = 2 })
+                    }
+                }
+            })
     }
 
     @Composable

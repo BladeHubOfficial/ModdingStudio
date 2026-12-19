@@ -80,7 +80,7 @@ private fun layout(draw: DrawView, cuts: List<Cut>, file: String, text: String, 
         canvas.drawBitmap(c.image, x(i).toFloat(), y(i).toFloat(), null)
         Rect(x(i), y(i), x(i) + c.image.width, y(i) + c.image.height)
     }
-    val full = (1024 * scale).toInt()
+    val full = (draw.side * scale).toInt()
     val xml = StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
     if (format == 0) {
         xml.append("<TextureAtlas imagePath=\"$file.png\">\n")

@@ -17,7 +17,7 @@ import kotlin.math.min
 
 // Turns outside files into a new project: images, sprite sheets (with Sparrow XML), GIFs, videos and ZIPs.
 object Importer {
-    private const val SIZE = 1024
+    private var SIZE = 1024
     private const val LIMIT = 80
 
     private class Sink(val dir: File) {
@@ -45,8 +45,9 @@ object Importer {
         return out
     }
 
-    fun run(context: Context, files: File, uris: List<Uri>, name: String, cols: Int, rows: Int): Int {
-        val project = Projects.create(files, name.ifBlank { "Imported" })
+    fun run(context: Context, files: File, uris: List<Uri>, name: String, cols: Int, rows: Int, side: Int = 1024): Int {
+        SIZE = side
+        val project = Projects.create(files, name.ifBlank { "Imported" }, side)
         val doc = File(project, "doc").apply { mkdirs() }
         val sink = Sink(doc)
         try {
@@ -67,18 +68,19 @@ object Importer {
                             val en = e.name.lowercase()
                             if (!e.isDirectory && !en.startsWith("frames/")) {
                                 val data = z.readBytes()
-                                if (en.endsWith(".xml")) xml = String(data)
+                                if (en.endsWith(".xml")) xml = text(data)
                                 else if (en.endsWith(".png") || en.endsWith(".jpg") || en.endsWith(".webp")) images.add(en to data)
                             }
                             e = z.nextEntry
                         }
                     }
-                    n.endsWith(".xml") -> xml = String(bytes)
+                    n.endsWith(".xml") -> xml = text(bytes)
                     n.endsWith(".gif") -> gif(bytes, sink)
                     else -> images.add(n to bytes)
                 }
             }
             val sheetXml = xml
+            require(!(sheetXml != null && images.isEmpty())) { "Select the sprite sheet image together with its XML" }
             if (sheetXml != null && images.isNotEmpty()) sheet(sheetXml, images.first().second, sink)
             else if (images.size == 1) slice(images[0].second, cols.coerceAtLeast(1), rows.coerceAtLeast(1), sink)
             else images.sortedBy { it.first }.forEach { (_, b) ->
@@ -89,7 +91,7 @@ object Importer {
             require(sink.ids.isNotEmpty()) { "Nothing could be imported from those files" }
             val layer = JSONObject().put("name", "Layer 1").put("visible", true).put("locked", false).put("opacity", 1.0)
                 .put("mode", "SRC_OVER").put("alphaLock", false).put("clip", false).put("cels", JSONArray(sink.ids))
-            File(doc, "anim.json").writeText(JSONObject().put("frames", sink.ids.size).put("fps", 12)
+            File(doc, "anim.json").writeText(JSONObject().put("frames", sink.ids.size).put("fps", 12).put("size", side)
                 .put("layers", JSONArray().put(layer)).toString())
             sink.thumb?.let { t -> File(project, "thumb.png").outputStream().use { t.compress(Bitmap.CompressFormat.PNG, 100, it) } }
             return sink.ids.size
@@ -99,21 +101,31 @@ object Importer {
         }
     }
 
+    private fun text(b: ByteArray): String = when {
+        b.size >= 3 && b[0] == 0xEF.toByte() && b[1] == 0xBB.toByte() && b[2] == 0xBF.toByte() -> String(b, 3, b.size - 3, Charsets.UTF_8)
+        b.size >= 2 && b[0] == 0xFF.toByte() && b[1] == 0xFE.toByte() -> String(b, 2, b.size - 2, Charsets.UTF_16LE)
+        b.size >= 2 && b[0] == 0xFE.toByte() && b[1] == 0xFF.toByte() -> String(b, 2, b.size - 2, Charsets.UTF_16BE)
+        else -> String(b, Charsets.UTF_8)
+    }
+
+    // Reads Sparrow/Starling SubTexture lines and TexturePacker-style sprite lines without a strict XML parser.
     private fun sheet(xml: String, png: ByteArray, sink: Sink) {
         val image = BitmapFactory.decodeByteArray(png, 0, png.size) ?: error("Couldn't read the sprite sheet image")
         class Sub(val x: Int, val y: Int, val w: Int, val h: Int, val fx: Int, val fy: Int, val fw: Int, val fh: Int)
         val subs = mutableListOf<Sub>()
-        val parser = Xml.newPullParser().apply { setInput(StringReader(xml)) }
-        while (parser.next() != XmlPullParser.END_DOCUMENT) {
-            if (parser.eventType == XmlPullParser.START_TAG && parser.name == "SubTexture") {
-                fun n(k: String) = parser.getAttributeValue(null, k)?.toDoubleOrNull()?.toInt() ?: 0
-                val w = n("width")
-                val h = n("height")
-                subs.add(Sub(n("x"), n("y"), w, h, n("frameX"), n("frameY"),
-                    n("frameWidth").takeIf { it > 0 } ?: w, n("frameHeight").takeIf { it > 0 } ?: h))
-            }
+        val attr = Regex("([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
+        Regex("<(?:SubTexture|sprite)\\b[^>]*>").findAll(xml).forEach { tag ->
+            val a = attr.findAll(tag.value).associate { m -> m.groupValues[1] to m.groupValues[2].ifEmpty { m.groupValues[3] } }
+            fun n(vararg keys: String): Int? = keys.firstNotNullOfOrNull { a[it]?.toDoubleOrNull()?.toInt() }
+            val w = n("width", "w") ?: return@forEach
+            val h = n("height", "h") ?: return@forEach
+            val x = n("x") ?: return@forEach
+            val y = n("y") ?: return@forEach
+            subs.add(Sub(x, y, w, h, n("frameX") ?: -(n("oX", "offsetX") ?: 0), n("frameY") ?: -(n("oY", "offsetY") ?: 0),
+                n("frameWidth", "oW", "originalWidth")?.takeIf { it > 0 } ?: w,
+                n("frameHeight", "oH", "originalHeight")?.takeIf { it > 0 } ?: h))
         }
-        require(subs.isNotEmpty()) { "That XML has no SubTexture entries" }
+        require(subs.isNotEmpty()) { "Couldn't find frame entries in that XML. It should list SubTexture lines." }
         val gw = subs.maxOf { it.fw }
         val gh = subs.maxOf { it.fh }
         subs.forEach { s ->
