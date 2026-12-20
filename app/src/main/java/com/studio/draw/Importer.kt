@@ -70,7 +70,7 @@ object Importer {
             } ?: u.lastPathSegment ?: "file"
             for (u in uris) {
                 val n = label(u).lowercase()
-                if (cr.getType(u).orEmpty().startsWith("video/") || n.endsWith(".mp4")) { video(context, u, sink, fps); continue }
+                if (cr.getType(u).orEmpty().startsWith("video/") || n.endsWith(".mp4") || n.endsWith(".mov")) { video(context, u, sink, fps); continue }
                 val bytes = cr.openInputStream(u)!!.use { it.readBytes() }
                 when {
                     n.endsWith(".zip") -> ZipInputStream(ByteArrayInputStream(bytes)).use { z ->

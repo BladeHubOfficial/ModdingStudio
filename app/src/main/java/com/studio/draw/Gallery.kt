@@ -118,7 +118,7 @@ fun Home(light: Boolean, toggle: () -> Unit, openSettings: () -> Unit, openGalle
         Arrangement.Center, Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(160.dp))
         Text("ModdingStudio", style = MaterialTheme.typography.headlineLarge, color = Color.White)
-        Text("Version 0.21", color = Color.White)
+        Text("Version 0.21.1", color = Color.White)
         Spacer(Modifier.height(56.dp))
         Circle(Icons.Filled.Brush, "My Gallery", openGallery)
         TextButton(openSettings) { Text("Settings", color = Color.White) }

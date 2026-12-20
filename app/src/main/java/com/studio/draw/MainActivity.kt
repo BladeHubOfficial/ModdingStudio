@@ -169,11 +169,19 @@ class MainActivity : ComponentActivity() {
         var rescue by remember { mutableStateOf(draw.recovered) }
         var version by remember { mutableIntStateOf(0) }
         draw.onChange = { version++ }
-        fun exportPng() {
-            val name = "drawing_${System.currentTimeMillis()}.png"
-            val uri = ExportPaths.create(this, "Images", name, "image/png")
+        fun exportPng(jpg: Boolean = false) {
+            val ext = if (jpg) "jpg" else "png"
+            val name = "drawing_${System.currentTimeMillis()}.$ext"
+            val uri = ExportPaths.create(this, "Images", name, if (jpg) "image/jpeg" else "image/png")
             val ok = uri != null && runCatching {
-                contentResolver.openOutputStream(uri)!!.use { check(draw.flatten().compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                contentResolver.openOutputStream(uri)!!.use {
+                    val flat = draw.flatten()
+                    // JPEG has no transparency, so flatten onto white first.
+                    val forJpg = if (!jpg) flat else Bitmap.createBitmap(flat.width, flat.height, Bitmap.Config.ARGB_8888).also { white ->
+                        android.graphics.Canvas(white).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(flat, 0f, 0f, null) }
+                    }
+                    check(forJpg.compress(if (jpg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG, 92, it))
+                }
                 ExportPaths.finish(this, uri)
             }.isSuccess
             Toast.makeText(this, if (ok) "Saved to ${ExportPaths.label("Images")}" else "Export failed", Toast.LENGTH_LONG).show()
@@ -329,7 +337,7 @@ class MainActivity : ComponentActivity() {
                 },
                 dismissButton = { TextButton({ writing = false }) { Text("Cancel") } })
         }
-        if (exporting) ExportDialog(draw, { exportPng() }) { exporting = false }
+        if (exporting) ExportDialog(draw, { exportPng(false) }, { exportPng(true) }) { exporting = false }
         if (rescue) RescueDialog { rescue = false }
         if (tuning) BrushDialog(brush, { brush = it; tool = Tool.BRUSH }, size, alpha, color, settings,
             { settings = it; saveBrush(prefs, brush, it) }) { tuning = false }

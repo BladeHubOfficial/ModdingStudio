@@ -344,7 +344,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
                     val id = if (v is Int) "${i}_$v" else v as String
                     // Drawings are loaded from disk when first needed, so a big project opens without using much memory.
                     l.cels.add(cache.getOrPut(id) {
-                        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).also { ids[it] = id; if (source == dir) written.add(id) }
+                        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).also { ids[it] = id; if (loadSource == dir) written.add(id) }
                     })
                 }
                 layers.add(l)
@@ -565,6 +565,12 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         return flatten().also { frame = old }
     }
 
+    // Renders a frame leaving out the given layers, without touching their real visibility.
+    fun renderExcluding(f: Int, exclude: Set<Layer>): Bitmap {
+        exportExclude = exclude
+        return try { render(f) } finally { exportExclude = emptySet() }
+    }
+
     fun addLayer() {
         place()
         if (layers.size >= 10) return toast("Layer limit is 10")
@@ -597,12 +603,14 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
 
     private fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
+    var exportExclude: Set<Layer> = emptySet()
+
     private fun compose(canvas: Canvas, live: Boolean = false) {
         var base: Layer? = null
         layers.forEach { l ->
             val under = base
             if (!l.clip) base = l
-            if (!l.visible) return@forEach
+            if (!l.visible || l in exportExclude) return@forEach
             val group = Paint().apply { alpha = (l.opacity * 255).toInt(); blendMode = l.mode }
             canvas.saveLayer(0f, 0f, side.toFloat(), side.toFloat(), group)
             canvas.drawBitmap(l.bitmap, 0f, 0f, null)

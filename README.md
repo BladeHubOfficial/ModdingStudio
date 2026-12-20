@@ -1,9 +1,9 @@
-# ModdingStudio 0.21 (Phase 21, not yet compiled or tested)
+# ModdingStudio 0.21.1 (Phase 21.1, not yet compiled or tested)
 
 ## Build from a phone
 1. Create a GitHub repository with a README and open a Codespace on it.
-2. Upload ModdingStudio-Phase21.zip into the Codespace, then run:
-   unzip -o ModdingStudio-Phase21.zip && rm ModdingStudio-Phase21.zip && git add -A && git commit -m "Phase 21" && git push
+2. Upload ModdingStudio-Phase21.1.zip into the Codespace, then run:
+   unzip -o ModdingStudio-Phase21.1.zip && rm ModdingStudio-Phase21.1.zip && git add -A && git commit -m "Phase 21.1" && git push
 3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase21-apk.
 4. Unzip it and install app-debug.apk.
 
@@ -95,6 +95,18 @@ save-location prompt, and the app tells you where it saved:
 - Animated GIF: Pictures/ModdingStudio/Exports/Images/
 - MP4 video: Pictures/ModdingStudio/Exports/Video/
 - Sprite sheet + XML: Pictures/ModdingStudio/Exports/Spritesheets/<name you typed>/
+
+Phase 21.1: fixed a build error left in Phase 21 (DrawView.kt line ~347, a stray
+`source` reference from the earlier bug fix), and finished the rest of "Exporting":
+- JPG alongside PNG for a single exported frame (flattened onto white, since JPG has no
+  transparency)
+- A frame picker for naming animations: tap a start and end frame and give a name, instead
+  of typing "name:1-4" by hand; it still fills the same text field, which you can also edit
+  directly
+- A checklist of layers to leave out of just this export, without changing their real
+  visibility in the project
+- MOV videos import the same way MP4s already did (this mostly already worked; the file-name
+  fallback now also recognizes .mov)
 
 ## ADOBE ANIMATE + IBIS PAINT X FEATURE CHECKLIST
 

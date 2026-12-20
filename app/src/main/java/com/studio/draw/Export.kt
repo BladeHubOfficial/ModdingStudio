@@ -11,6 +11,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.foundation.Image
@@ -250,10 +254,14 @@ private fun writeMp4(file: java.io.File, frames: List<Bitmap>, fps: Int) {
 }
 
 @Composable
-fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
+fun ExportDialog(draw: DrawView, png: () -> Unit, jpg: () -> Unit, close: () -> Unit) {
     val context = LocalContext.current
     var file by remember { mutableStateOf("character") }
     var anims by remember { mutableStateOf("idle") }
+    var pickingFrames by remember { mutableStateOf(false) }
+    var pickStart by remember { mutableStateOf<Int?>(null) }
+    var pickPrefix by remember { mutableStateOf("idle") }
+    val hiddenLayers = remember { mutableStateMapOf<Layer, Boolean>().apply { draw.layers.forEach { put(it, false) } } }
     var columns by remember { mutableStateOf("0") }
     var padding by remember { mutableStateOf("2") }
     var scale by remember { mutableFloatStateOf(0.5f) }
@@ -264,8 +272,9 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
     var tFrame by remember { mutableStateOf("  <sprite n=\"{name}\" x=\"{x}\" y=\"{y}\" w=\"{w}\" h=\"{h}\" pX=\"{offsetX}\" pY=\"{offsetY}\" oW=\"{frameW}\" oH=\"{frameH}\"/>") }
     var tFoot by remember { mutableStateOf("</atlas>") }
     val safe = file.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.ifEmpty { "sprite" }
-    val cuts = remember(scale, trim) {
-        try { (0 until draw.frames).map { cut(draw.render(it), scale, trim) } } catch (e: OutOfMemoryError) { null }
+    val excluded = hiddenLayers.filterValues { it }.keys
+    val cuts = remember(scale, trim, excluded) {
+        try { (0 until draw.frames).map { cut(draw.renderExcluding(it, excluded), scale, trim) } } catch (e: OutOfMemoryError) { null }
     }
     val atlas = remember(cuts, anims, columns, padding, scale, format, safe, tHead, tFrame, tFoot) {
         runCatching { layout(draw, cuts ?: error("Not enough memory. Lower the scale."), safe, anims,
@@ -322,7 +331,12 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
     }
     AlertDialog(onDismissRequest = close, title = { Text("Export") },
         confirmButton = { TextButton({ saveSheet() }, enabled = atlas.isSuccess) { Text("Sprite sheet + XML") } },
-        dismissButton = { TextButton(png) { Text("This frame as PNG") } },
+        dismissButton = {
+            Row {
+                TextButton(png) { Text("PNG") }
+                TextButton(jpg) { Text("JPG") }
+            }
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 val ready = atlas.getOrNull()
@@ -343,7 +357,17 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
                     OutlinedTextField(tFoot, { tFoot = it }, label = { Text("End of file") })
                 }
                 OutlinedTextField(file, { file = it }, label = { Text("File name") })
-                OutlinedTextField(anims, { anims = it }, label = { Text("Animations, e.g. idle:1-4, singUP:5-8") })
+                OutlinedTextField(anims, { anims = it }, label = { Text("Animations (name:start-end, comma separated)") })
+                TextButton({ pickingFrames = true; pickStart = null }) { Text("Pick frames and name an animation") }
+                if (hiddenLayers.size > 1) {
+                    Text("Layers to include in this export")
+                    hiddenLayers.keys.toList().forEach { l ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(hiddenLayers[l] != true, { hiddenLayers[l] = !it })
+                            Text(l.name)
+                        }
+                    }
+                }
                 OutlinedTextField(columns, { columns = it }, label = { Text("Columns (0 = auto, 1 = vertical)") })
                 OutlinedTextField(padding, { padding = it }, label = { Text("Padding in pixels") })
                 val percent = "Scale ${(scale * 100).toInt()}%"
@@ -356,4 +380,30 @@ fun ExportDialog(draw: DrawView, png: () -> Unit, close: () -> Unit) {
                 }
             }
         })
+    if (pickingFrames) AlertDialog(onDismissRequest = { pickingFrames = false }, title = { Text("Pick frames") },
+        text = {
+            Column {
+                Text(if (pickStart == null) "Tap the first frame" else "Tap the last frame")
+                OutlinedTextField(pickPrefix, { pickPrefix = it }, label = { Text("Animation name") })
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    repeat(draw.frames) { f ->
+                        val thumb = remember(f) { draw.thumbnail(f).asImageBitmap() }
+                        val from = pickStart
+                        val on = from != null && f == from
+                        Image(thumb, "Frame ${f + 1}", Modifier.padding(2.dp).size(44.dp)
+                            .border(if (on) 3.dp else 1.dp, if (on) UiColor.Red else UiColor.Gray)
+                            .clickable {
+                                if (from == null) pickStart = f else {
+                                    val a = minOf(from, f) + 1
+                                    val b = maxOf(from, f) + 1
+                                    val entry = "$pickPrefix:$a-$b"
+                                    anims = if (anims.isBlank()) entry else "$anims, $entry"
+                                    pickingFrames = false
+                                }
+                            })
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ pickingFrames = false }) { Text("Cancel") } })
 }
