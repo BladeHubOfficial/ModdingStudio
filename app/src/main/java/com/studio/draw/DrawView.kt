@@ -1065,7 +1065,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
             val out = blankCel(side)
             val c = Canvas(out)
             c.drawBitmap(from, 0f, 0f, Paint().apply { alpha = (255 * (1 - e)).toInt() })
-            c.drawBitmap(to, 0f, 0f, Paint().apply { alpha = (255 * e).toInt(); xfermode = PorterDuffXfermode(PorterDuff.Mode.PLUS) })
+            c.drawBitmap(to, 0f, 0f, Paint().apply { alpha = (255 * e).toInt(); xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD) })
             active.cels[frame + i] = out
         }
         changed()

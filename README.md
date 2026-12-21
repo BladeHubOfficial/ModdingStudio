@@ -125,6 +125,8 @@ Settings (home Settings, or the menu inside a project):
 - Interpolation on zoom in: On smooths pixels when zoomed, Off keeps them sharp (default Off).
 - Quick color picker (hold): hold still with a freehand brush to pick the color under your finger.
 
+Phase 22.1: fixed a build error in Phase 22 (shape tween used a blend mode name that doesn't exist; it is now PorterDuff.Mode.ADD).
+
 Not built yet: Multiple Audio Tracks (still one audio track). The Clip Art theme is a guess at the look.
 I have not compiled or run this build.
 
