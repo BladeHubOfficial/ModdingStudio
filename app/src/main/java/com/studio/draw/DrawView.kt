@@ -5,6 +5,10 @@ import android.graphics.*
 import android.view.MotionEvent
 import android.view.View
 import android.media.MediaPlayer
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.view.ViewConfiguration
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -90,7 +94,12 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
                 if (playMode == 2) done = true else frame = 0
             } else frame++
             if (done) playing = false else postDelayed(this, 1000L / fps)
-            if (!playing) player?.pause() else if (frame == 0) player?.seekTo(audioStartMs) else audioGuard()
+            if (!playing) player?.pause()
+            else {
+                if (frame == 0) player?.seekTo(audioStartMs)
+                val end = audioEndMs
+                if (end in 0..Int.MAX_VALUE && player?.let { it.isPlaying && it.currentPosition >= end } == true) player?.seekTo(audioStartMs)
+            }
             changed()
         }
     }
@@ -126,6 +135,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         place()
         if (drawing) return
         frame = f.coerceIn(0, frames - 1)
+        if (!playing) player?.let { p -> runCatching { p.seekTo((audioStartMs + frame * 1000L / fps).toInt().coerceIn(0, p.duration.coerceAtLeast(0))) } }
         changed()
     }
 
@@ -134,7 +144,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         playing = !playing
         direction = 1
         removeCallbacks(tick)
-        if (playing) { player?.seekTo(audioStartMs + (frame * 1000L / fps).toInt()); player?.start() } else player?.pause()
+        if (playing) { player?.seekTo((audioStartMs + frame * 1000L / fps).toInt()); player?.start() } else player?.pause()
         if (playing) {
             if (frame == frames - 1) frame = 0
             postDelayed(tick, 1000L / fps)
@@ -229,14 +239,21 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         set(v) { field = v; invalidate() }
     private var player: MediaPlayer? = null
     val hasAudio get() = player != null
-    var audioUri: Uri? = null
+    val audioDurationMs get() = player?.duration ?: 0
     var audioStartMs = 0
-    var audioEndMs = 0
-    var audioVolume = 1f
-    val audioLengthMs get() = player?.duration ?: 0
-    var interpolate = false
-        set(v) { field = v; invalidate() }
+        private set
+    var audioEndMs = -1
+        private set
+    var audioVol = 1f
+        private set
+    var audioWaveform: FloatArray? = null
+        private set
     var quickPick = false
+    var smoothZoom = false
+    private val zoomPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var longPress: Runnable? = null
+    private var downPX = 0f
+    private var downPY = 0f
     var onionAlpha = 70
     var onionRange = 1
     private val gridPaint = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 0f; color = Color.argb(110, 128, 128, 128) }
@@ -365,52 +382,109 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         if (layers.isEmpty() && !loadFailed) layers.add(Layer("Layer 1").also { it.cels.add(blankCel(side)) })
         current = layers.lastIndex.coerceAtLeast(0)
         start()
-        File(root, "audio.txt").takeIf { it.exists() }?.let { setAudio(Uri.parse(it.readText())) }
+        File(root, "audio.txt").takeIf { it.exists() }?.let {
+            runCatching { setAudio(Uri.parse(it.readText()), fresh = false) }
+            runCatching {
+                File(root, "audio_meta.txt").takeIf { m -> m.exists() }?.readText()?.split(",")?.let { parts ->
+                    audioStartMs = parts[0].toInt(); audioEndMs = parts[1].toInt(); audioVol = parts[2].toFloat()
+                    player?.setVolume(audioVol, audioVol)
+                }
+            }
+        }
     }
 
-    fun setAudio(uri: Uri?) {
+    // fresh = true when the user picks a new track (trim and volume reset); false when reopening a saved project.
+    fun setAudio(uri: Uri?, fresh: Boolean = true) {
         player?.release()
         player = null
-        audioUri = null
+        audioWaveform = null
+        if (fresh) { audioStartMs = 0; audioEndMs = -1; audioVol = 1f }
         val note = File(root, "audio.txt")
-        val cfg = File(root, "audio_cfg.txt")
-        if (uri == null) { note.delete(); cfg.delete(); audioStartMs = 0; audioEndMs = 0; audioVolume = 1f; return }
-        player = runCatching { MediaPlayer().apply { setDataSource(context, uri); prepare() } }.getOrNull()
+        val meta = File(root, "audio_meta.txt")
+        val wave = File(root, "audio_wave.txt")
+        if (uri == null) { note.delete(); meta.delete(); wave.delete(); audioStartMs = 0; audioEndMs = -1; audioVol = 1f; return }
+        player = runCatching { MediaPlayer().apply { setDataSource(context, uri); prepare(); setVolume(audioVol, audioVol) } }.getOrNull()
         if (player == null) { toast("Couldn't open that audio"); return }
-        val same = note.exists() && note.readText() == uri.toString()
-        val parts = if (same && cfg.exists()) cfg.readText().split(",") else null
-        audioUri = uri
-        audioStartMs = parts?.getOrNull(0)?.toIntOrNull() ?: 0
-        audioEndMs = parts?.getOrNull(1)?.toIntOrNull() ?: 0
-        audioVolume = parts?.getOrNull(2)?.toFloatOrNull() ?: 1f
-        if (!same) cfg.delete()
         note.writeText(uri.toString())
-        applyAudio()
+        if (fresh) meta.delete()
+        if (wave.exists()) runCatching { audioWaveform = wave.readText().split(",").map { it.toFloat() }.toFloatArray() }
+        else io.execute {
+            val samples = decodePcmEnvelope(context, uri, 120)
+            if (samples != null) runCatching { wave.writeText(samples.joinToString(",")) }
+            post { audioWaveform = samples; changed() }
+        }
     }
 
-    fun applyAudio() { player?.setVolume(audioVolume, audioVolume) }
-
-    fun saveAudioSettings() {
-        applyAudio()
-        File(root, "audio_cfg.txt").writeText("$audioStartMs,$audioEndMs,$audioVolume")
+    // Trim and volume are kept outside the project's main save file, since they only affect one audio track.
+    fun audioTrim(startMs: Int, endMs: Int) {
+        audioStartMs = startMs.coerceAtLeast(0)
+        audioEndMs = endMs
+        runCatching { File(root, "audio_meta.txt").writeText("$audioStartMs,$audioEndMs,$audioVol") }
     }
 
-    // Stops the track at the trim end while the animation is still playing.
-    private fun audioGuard() {
-        val p = player ?: return
-        if (audioEndMs > 0 && p.currentPosition >= audioEndMs) p.pause()
+    fun audioVolume(v: Float) {
+        audioVol = v.coerceIn(0f, 1f)
+        player?.setVolume(audioVol, audioVol)
+        runCatching { File(root, "audio_meta.txt").writeText("$audioStartMs,$audioEndMs,$audioVol") }
     }
 
-    private val scrubStop = Runnable { if (!playing) player?.pause() }
-
-    // Jumps to a spot in the track and plays a short snippet so you can hear where you are.
-    fun scrub(ms: Int) {
-        val p = player ?: return
-        if (playing) return
-        p.seekTo(ms.coerceIn(0, max(p.duration, 0)))
-        p.start()
-        removeCallbacks(scrubStop)
-        postDelayed(scrubStop, 180)
+    // Best-effort amplitude envelope for the waveform preview. Returns null rather than crashing
+    // if the device's codec or the file's format doesn't cooperate.
+    private fun decodePcmEnvelope(context: Context, uri: Uri, buckets: Int): FloatArray? {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(context, uri, null)
+            var track = -1
+            var format: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                if (f.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")) { track = i; format = f; break }
+            }
+            if (track < 0 || format == null) return null
+            extractor.selectTrack(track)
+            val durationUs = format.getLong(MediaFormat.KEY_DURATION, 0L)
+            if (durationUs <= 0) return null
+            val bucketUs = (durationUs / buckets).coerceAtLeast(1)
+            val sums = DoubleArray(buckets)
+            val counts = LongArray(buckets)
+            val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+            codec.configure(format, null, null, 0)
+            codec.start()
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            var idle = 0
+            while (!outputDone && idle < 300) {
+                if (!inputDone) {
+                    val inIndex = codec.dequeueInputBuffer(10_000)
+                    if (inIndex >= 0) {
+                        val buf = codec.getInputBuffer(inIndex)!!
+                        val size = extractor.readSampleData(buf, 0)
+                        if (size < 0) { codec.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
+                        else { codec.queueInputBuffer(inIndex, 0, size, extractor.sampleTime, 0); extractor.advance() }
+                    }
+                }
+                val outIndex = codec.dequeueOutputBuffer(info, 10_000)
+                if (outIndex < 0) idle++ else idle = 0
+                if (outIndex >= 0) {
+                    if (info.size > 0) {
+                        val out = codec.getOutputBuffer(outIndex)!!
+                        out.position(info.offset); out.limit(info.offset + info.size)
+                        val shorts = out.order(java.nio.ByteOrder.nativeOrder()).asShortBuffer()
+                        val n = shorts.remaining()
+                        val bucket = (info.presentationTimeUs / bucketUs).toInt().coerceIn(0, buckets - 1)
+                        var sum = 0.0
+                        for (i in 0 until n) sum += abs(shorts.get(i).toInt())
+                        sums[bucket] += sum
+                        counts[bucket] += n
+                    }
+                    codec.releaseOutputBuffer(outIndex, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                }
+            }
+            codec.stop(); codec.release()
+            FloatArray(buckets) { i -> if (counts[i] > 0) (sums[i] / counts[i] / 32768.0).toFloat().coerceIn(0f, 1f) else 0f }
+        } catch (e: Exception) { null } finally { runCatching { extractor.release() } }
     }
 
     private fun load(f: File): Bitmap {
@@ -657,7 +731,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
             if (!l.visible || l in exportExclude) return@forEach
             val group = Paint().apply { alpha = (l.opacity * 255).toInt(); blendMode = l.mode }
             canvas.saveLayer(0f, 0f, side.toFloat(), side.toFloat(), group)
-            canvas.drawBitmap(l.bitmap, 0f, 0f, if (live && interpolate) smooth else null)
+            canvas.drawBitmap(l.bitmap, 0f, 0f, if (smoothZoom) zoomPaint else null)
             val held = lifted
             if (live && held != null && held.target === l.bitmap) canvas.drawBitmap(held.image, held.matrix, smooth)
             if (live && drawing && l == active) {
@@ -1012,20 +1086,49 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         float(image)
     }
 
-    private fun easeAt(k: Float, ease: Int, c: FloatArray): Float = when (ease) {
+    // Bakes a motion tween: later frames of this layer become moved, turned, scaled and faded copies of this frame.
+    // ease 0-3 are the fixed presets; 4 is a custom cubic-bezier (CSS-style, x1 y1 x2 y2 in bezier).
+    private fun easeValue(k: Float, ease: Int, bezier: FloatArray?): Float = when (ease) {
         1 -> k * k
         2 -> 1 - (1 - k) * (1 - k)
         3 -> k * k * (3 - 2 * k)
-        4 -> Ease.bezier(k, c[0], c[1], c[2], c[3])
+        4 -> bezier?.let { bezierEase(it, k) } ?: k
         else -> k
     }
 
-    // Bakes a motion tween: later frames of this layer become moved, turned, scaled and faded copies of this frame.
-    // With a motion path the move follows a curve bent by (bendX, bendY) instead of a straight line.
-    fun tween(s: TweenSpec) {
+    // Samples a cubic bezier (x1,y1)-(x2,y2) by t, then finds y for the given x=k by a short search.
+    // Assumes the curve's x is monotonic in t, as every normal easing curve's is.
+    private fun bezierEase(b: FloatArray, k: Float): Float {
+        var t = k
+        repeat(6) {
+            val x = 3 * (1 - t) * (1 - t) * t * b[0] + 3 * (1 - t) * t * t * b[2] + t * t * t
+            val dx = 3 * (1 - t) * (1 - t) * b[0] + 6 * (1 - t) * t * (b[2] - b[0]) + 3 * t * t * (1 - b[2])
+            if (abs(dx) > 1e-4f) t -= (x - k) / dx
+            t = t.coerceIn(0f, 1f)
+        }
+        return (3 * (1 - t) * (1 - t) * t * b[1] + 3 * (1 - t) * t * t * b[3] + t * t * t).coerceIn(0f, 1f)
+    }
+
+    // A motion path's running length at each point, for picking a position by how far along it we are.
+    private fun pathLengths(path: List<FloatArray>): FloatArray {
+        val out = FloatArray(path.size)
+        for (i in 1 until path.size) out[i] = out[i - 1] + hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1])
+        return out
+    }
+
+    private fun pointOnPath(path: List<FloatArray>, lengths: FloatArray, frac: Float): FloatArray {
+        val target = lengths.last() * frac
+        var i = 1
+        while (i < path.size - 1 && lengths[i] < target) i++
+        val segLen = (lengths[i] - lengths[i - 1]).takeIf { it > 0f } ?: 1f
+        val t = ((target - lengths[i - 1]) / segLen).coerceIn(0f, 1f)
+        return floatArrayOf(path[i - 1][0] + (path[i][0] - path[i - 1][0]) * t, path[i - 1][1] + (path[i][1] - path[i - 1][1]) * t)
+    }
+
+    fun tween(count: Int, dx: Float, dy: Float, turn: Float, scale: Float, endAlpha: Float, ease: Int,
+              bezier: FloatArray? = null, path: List<FloatArray>? = null) {
         place()
         if (active.locked) return toast("Layer is locked")
-        val count = s.count
         if (!room(count)) return
         val src = real(active.cels[frame])
         while (frame + count >= frames) { layers.forEach { it.cels.add(it.cels.last()) }; frames++ }
@@ -1035,38 +1138,54 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         for (i in px.indices) if (px[i] ushr 24 != 0) { l = min(l, i % side); r = max(r, i % side); t = min(t, i / side); u = max(u, i / side) }
         val cx = if (r < 0) side / 2f else (l + r) / 2f
         val cy = if (r < 0) side / 2f else (t + u) / 2f
+        val lengths = path?.takeIf { it.size >= 2 }?.let { pathLengths(it) }
         for (i in 1..count) {
-            val e = easeAt(i / count.toFloat(), s.ease, s.curve)
-            val sc = 1 + (s.scale - 1) * e
-            val tx = if (s.pathOn) 2 * (1 - e) * e * (s.dx / 2 + s.bendX) + e * e * s.dx else s.dx * e
-            val ty = if (s.pathOn) 2 * (1 - e) * e * (s.dy / 2 + s.bendY) + e * e * s.dy else s.dy * e
+            val k = i / count.toFloat()
+            val e = easeValue(k, ease, bezier)
+            val s = 1 + (scale - 1) * e
             val m = Matrix().apply {
-                postScale(sc, sc, cx, cy)
-                postRotate(s.turn * e, cx, cy)
-                postTranslate(tx, ty)
+                postScale(s, s, cx, cy)
+                postRotate(turn * e, cx, cy)
+                if (lengths != null && path != null) {
+                    val p0 = path[0]
+                    val p = pointOnPath(path, lengths, e)
+                    postTranslate(p[0] - p0[0], p[1] - p0[1])
+                } else postTranslate(dx * e, dy * e)
             }
-            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (255 * (1 + (s.endAlpha - 1) * e)).toInt().coerceIn(0, 255) }
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (255 * (1 + (endAlpha - 1) * e)).toInt().coerceIn(0, 255) }
             active.cels[frame + i] = blankCel(side).also { Canvas(it).drawBitmap(src, m, paint) }
         }
         changed()
     }
 
-    // Shape tween: cross-dissolves from this frame's drawing into the drawing on the end frame.
-    fun shapeTween(count: Int, ease: Int, curve: FloatArray) {
+    // An approximate "shape tween": cross-dissolves between the two drawings rather than
+    // truly morphing their outlines, which this app has no vector shapes to morph between.
+    fun shapeTween(toFrame: Int, ease: Int, bezier: FloatArray? = null) {
         place()
         if (active.locked) return toast("Layer is locked")
-        if (count < 2) return toast("Use at least 2 frames")
-        if (frame + count >= frames) return toast("Draw the end shape on frame ${frame + count + 1} first")
+        val end = toFrame.coerceIn(0, frames - 1)
+        if (end == frame) return toast("Pick a different frame to tween to")
         val from = real(active.cels[frame])
-        val to = real(active.cels[frame + count])
-        if (from === to) return toast("Frame ${frame + count + 1} needs its own drawing (make a keyframe there)")
-        for (i in 1 until count) {
-            val e = easeAt(i / count.toFloat(), ease, curve).coerceIn(0f, 1f)
-            val out = blankCel(side)
-            val c = Canvas(out)
-            c.drawBitmap(from, 0f, 0f, Paint().apply { alpha = (255 * (1 - e)).toInt() })
-            c.drawBitmap(to, 0f, 0f, Paint().apply { alpha = (255 * e).toInt(); xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD) })
-            active.cels[frame + i] = out
+        val to = real(active.cels[end])
+        val step = if (end > frame) 1 else -1
+        val count = abs(end - frame)
+        if (!room(count - 1)) return
+        var i = frame + step
+        var n = 1
+        val fromPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        val toPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        while (i != end) {
+            val k = n.toFloat() / count
+            val e = easeValue(k, ease, bezier)
+            fromPaint.alpha = (255 * (1 - e)).toInt().coerceIn(0, 255)
+            toPaint.alpha = (255 * e).toInt().coerceIn(0, 255)
+            active.cels[i] = blankCel(side).also { c ->
+                val canvas = Canvas(c)
+                canvas.drawBitmap(from, 0f, 0f, fromPaint)
+                canvas.drawBitmap(to, 0f, 0f, toPaint)
+            }
+            i += step
+            n++
         }
         changed()
     }
@@ -1362,40 +1481,32 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         tap = false
         val (x, y) = toDoc(e.x, e.y).map { floor(it).toInt() }
         if (x !in 0 until cw || y !in 0 until ch) return
-        if (tool == Tool.PICK) {
-            onPick(sampleColor(x, y))
-        } else if (tool == Tool.WAND) wand(x, y) else if (tool == Tool.POLY || tool == Tool.CURVE) addPoint(x, y) else if (writable()) fill(x, y)
+        if (tool == Tool.PICK) onPick(sampleAt(x, y))
+        else if (tool == Tool.WAND) wand(x, y) else if (tool == Tool.POLY || tool == Tool.CURVE) addPoint(x, y) else if (writable()) fill(x, y)
     }
 
-    private fun sampleColor(x: Int, y: Int): Int {
+    private fun sampleAt(x: Int, y: Int): Int {
         val one = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         Canvas(one).apply { drawColor(Color.WHITE); translate(-x.toFloat(), -y.toFloat()); compose(this) }
         return one.getPixel(0, 0)
     }
 
-    // Quick color picker: hold still on the canvas with a freehand brush to sample the color under your finger.
-    private var holdX = 0f
-    private var holdY = 0f
-    private val holdPick = Runnable {
-        if (!drawing || !quickPick || playing) return@Runnable
-        val (x, y) = toDoc(holdX, holdY).map { floor(it).toInt() }
-        if (x !in 0 until cw || y !in 0 until ch) return@Runnable
-        drawing = false
-        stroke.eraseColor(0)
-        dirty.setEmpty()
-        points.clear()
-        raw.clear()
-        curOn = false
-        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-        onPick(sampleColor(x, y))
-        invalidate()
-    }
+    private fun cancelQuickPick() { longPress?.let { removeCallbacks(it) }; longPress = null }
 
-    private fun scheduleHold(e: MotionEvent) {
-        removeCallbacks(holdPick)
-        if (!quickPick || !drawing || shaped || ruler || eraser || lifted != null) return
-        holdX = e.x; holdY = e.y
-        postDelayed(holdPick, 450)
+    private fun scheduleQuickPick(px: Float, py: Float) {
+        if (!quickPick || lifted != null || (tool != Tool.BRUSH && tool != Tool.ERASER)) return
+        downPX = px; downPY = py
+        val r = Runnable {
+            longPress = null
+            if (!drawing) return@Runnable
+            drawing = false
+            tap = false
+            val (x, y) = toDoc(downPX, downPY).map { floor(it).toInt() }
+            if (x in 0 until cw && y in 0 until ch) onPick(sampleAt(x, y))
+            invalidate()
+        }
+        longPress = r
+        postDelayed(r, ViewConfiguration.getLongPressTimeout().toLong())
     }
 
     private fun writable(): Boolean {
@@ -1514,13 +1625,8 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         if (playing) return true
         val oldRing = Rect(ringArea)
         when (e.actionMasked) {
-            MotionEvent.ACTION_MOVE -> if (hypot(e.x - holdX, e.y - holdY) > 18f) removeCallbacks(holdPick)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> removeCallbacks(holdPick)
-            else -> {}
-        }
-        when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { curOn = cursorTool; curX = e.x; curY = e.y; begin(e); scheduleHold(e) }
-            MotionEvent.ACTION_POINTER_DOWN -> { curOn = false; drawing = false; tap = false; marking = false; dragging = false; gesture(e, false) }
+            MotionEvent.ACTION_DOWN -> { curOn = cursorTool; curX = e.x; curY = e.y; begin(e); scheduleQuickPick(e.x, e.y) }
+            MotionEvent.ACTION_POINTER_DOWN -> { curOn = false; drawing = false; tap = false; marking = false; dragging = false; cancelQuickPick(); gesture(e, false) }
             MotionEvent.ACTION_MOVE ->
                 if (e.pointerCount >= 2) gesture(e, span > 0f)
                 else if (marking) {
@@ -1537,6 +1643,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
                 else if (drawing && shaped) shape(e.x, e.y)
                 else if (drawing && ruler) rulerLine(e.x, e.y)
                 else if (drawing) {
+                    if (longPress != null && hypot(e.x - downPX, e.y - downPY) > ViewConfiguration.get(context).scaledTouchSlop) cancelQuickPick()
                     for (i in 0 until e.historySize)
                         segment(e.getHistoricalX(i), e.getHistoricalY(i), pressureOf(e, e.getHistoricalPressure(i)))
                     segment(e.x, e.y, pressureOf(e, e.pressure))
@@ -1544,8 +1651,8 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
                 }
             // Re-baseline when a third finger changes which two are tracked.
             MotionEvent.ACTION_POINTER_UP -> if (e.pointerCount > 2) span = 0f
-            MotionEvent.ACTION_UP -> { curOn = false; dragging = false; if (marking) lift() else release(e) }
-            MotionEvent.ACTION_CANCEL -> { curOn = false; drawing = false; marking = false; dragging = false }
+            MotionEvent.ACTION_UP -> { curOn = false; dragging = false; cancelQuickPick(); if (marking) lift() else release(e) }
+            MotionEvent.ACTION_CANCEL -> { curOn = false; drawing = false; marking = false; dragging = false; cancelQuickPick() }
         }
         val partial = e.actionMasked == MotionEvent.ACTION_MOVE && drawing && !shaped && !ruler && cursorTool && !fresh.isEmpty
         if (curOn && cursorTool) {

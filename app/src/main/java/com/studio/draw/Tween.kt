@@ -1,8 +1,11 @@
 package com.studio.draw
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,67 +15,38 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
-class TweenSpec(
-    val count: Int, val dx: Float, val dy: Float, val turn: Float, val scale: Float, val endAlpha: Float,
-    val ease: Int, val curve: FloatArray, val pathOn: Boolean, val bendX: Float, val bendY: Float,
-)
-
-object Ease {
-    // CSS-style cubic bezier easing: the curve runs (0,0) -> (x1,y1) -> (x2,y2) -> (1,1). Returns the eased value for time t.
-    fun bezier(t: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
-        if (t <= 0f) return 0f
-        if (t >= 1f) return 1f
-        var lo = 0f
-        var hi = 1f
-        var s = t
-        repeat(24) {
-            s = (lo + hi) / 2f
-            val x = 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s
-            if (x < t) lo = s else hi = s
-        }
-        return 3 * (1 - s) * (1 - s) * s * y1 + 3 * (1 - s) * s * s * y2 + s * s * s
-    }
-
-    fun at(k: Float, ease: Int, c: FloatArray): Float = when (ease) {
-        1 -> k * k
-        2 -> 1 - (1 - k) * (1 - k)
-        3 -> k * k * (3 - 2 * k)
-        4 -> bezier(k, c[0], c[1], c[2], c[3])
-        else -> k
-    }
+// Easing choice shared by the motion tween and the shape tween.
+// 0-3 are presets; 4 is a custom curve defined by two handles (same idea as CSS cubic-bezier).
+class EaseState {
+    var ease by mutableIntStateOf(0)
+    var x1 by mutableFloatStateOf(0.42f)
+    var y1 by mutableFloatStateOf(0f)
+    var x2 by mutableFloatStateOf(0.58f)
+    var y2 by mutableFloatStateOf(1f)
+    fun bezier() = floatArrayOf(x1, y1, x2, y2)
 }
 
-private val easeNames = listOf("Linear", "Ease in", "Ease out", "Ease in-out", "Custom curve")
-
-// Easing picker with four sliders for the custom bezier curve and a small preview of the curve.
 @Composable
-private fun EasePicker(ease: Int, curve: FloatArray, setEase: (Int) -> Unit, setCurve: (Int, Float) -> Unit) {
+fun EaseControls(s: EaseState) {
+    Text("Easing")
     Row(Modifier.horizontalScroll(rememberScrollState())) {
-        easeNames.forEachIndexed { i, name -> FilterChip(ease == i, { setEase(i) }, { Text(name) }, Modifier.padding(end = 4.dp)) }
-    }
-    val line = MaterialTheme.colorScheme.primary
-    val frame = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-    Canvas(Modifier.padding(vertical = 8.dp).size(96.dp).border(1.dp, frame)) {
-        val w = size.width
-        val h = size.height
-        val path = Path()
-        for (i in 0..40) {
-            val k = i / 40f
-            val e = Ease.at(k, ease, curve).coerceIn(-0.5f, 1.5f)
-            val p = Offset(k * w, h - ((e + 0.0f) * h))
-            if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+        listOf("Linear", "Ease in", "Ease out", "Ease in-out", "Custom").forEachIndexed { i, name ->
+            FilterChip(s.ease == i, { s.ease = i }, { Text(name) }, Modifier.padding(end = 4.dp))
         }
-        drawPath(path, line, style = Stroke(width = 3f))
     }
-    if (ease == 4) {
-        Text("Curve point 1 x: ${"%.2f".format(curve[0])}"); Slider(curve[0], { setCurve(0, it) }, valueRange = 0f..1f)
-        Text("Curve point 1 y: ${"%.2f".format(curve[1])}"); Slider(curve[1], { setCurve(1, it) }, valueRange = -0.5f..1.5f)
-        Text("Curve point 2 x: ${"%.2f".format(curve[2])}"); Slider(curve[2], { setCurve(2, it) }, valueRange = 0f..1f)
-        Text("Curve point 2 y: ${"%.2f".format(curve[3])}"); Slider(curve[3], { setCurve(3, it) }, valueRange = -0.5f..1.5f)
+    if (s.ease == 4) {
+        Text("Curve handle 1: start ${"%.2f".format(s.x1)}, ${"%.2f".format(s.y1)}")
+        Slider(s.x1, { s.x1 = it }, valueRange = 0f..1f)
+        Slider(s.y1, { s.y1 = it }, valueRange = 0f..1f)
+        Text("Curve handle 2: end ${"%.2f".format(s.x2)}, ${"%.2f".format(s.y2)}")
+        Slider(s.x2, { s.x2 = it }, valueRange = 0f..1f)
+        Slider(s.y2, { s.y2 = it }, valueRange = 0f..1f)
     }
 }
 
@@ -84,54 +58,127 @@ fun TweenDialog(draw: DrawView, close: () -> Unit) {
     var turn by remember { mutableFloatStateOf(0f) }
     var scale by remember { mutableFloatStateOf(1f) }
     var fade by remember { mutableFloatStateOf(1f) }
-    var ease by remember { mutableIntStateOf(0) }
-    var curve by remember { mutableStateOf(floatArrayOf(0.25f, 0.1f, 0.25f, 1f)) }
-    var pathOn by remember { mutableStateOf(false) }
-    var bendX by remember { mutableFloatStateOf(0f) }
-    var bendY by remember { mutableFloatStateOf(-120f) }
+    var usePath by remember { mutableStateOf(false) }
+    var boxW by remember { mutableIntStateOf(1) }
+    val points = remember { mutableStateListOf<Offset>() }
+    val ease = remember { EaseState() }
     AlertDialog(onDismissRequest = close, title = { Text("Motion tween") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Moves this layer's drawing on the current frame across the next frames. Frames are added if needed. Existing drawings on those frames are replaced.")
                 Text("Frames: ${count.toInt()}"); Slider(count, { count = it }, valueRange = 1f..24f)
-                Text("Move right: ${dx.toInt()} px"); Slider(dx, { dx = it }, valueRange = -500f..500f)
-                Text("Move down: ${dy.toInt()} px"); Slider(dy, { dy = it }, valueRange = -500f..500f)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    FilterChip(!usePath, { usePath = false }, { Text("Straight line") }, Modifier.padding(end = 4.dp))
+                    FilterChip(usePath, { usePath = true }, { Text("Draw a path") })
+                }
+                if (!usePath) {
+                    Text("Move right: ${dx.toInt()} px"); Slider(dx, { dx = it }, valueRange = -500f..500f)
+                    Text("Move down: ${dy.toInt()} px"); Slider(dy, { dy = it }, valueRange = -500f..500f)
+                } else {
+                    Text("Tap the drawing's current position first, then tap each point it should pass through.")
+                    Canvas(Modifier.fillMaxWidth().aspectRatio(draw.cw.toFloat() / draw.ch).background(Color.White)
+                        .border(1.dp, Color.Gray).onSizeChanged { boxW = it.width.coerceAtLeast(1) }
+                        .pointerInput(Unit) { detectTapGestures { points.add(it) } }) {
+                        for (i in 1 until points.size) drawLine(Color.Red, points[i - 1], points[i], 4f)
+                        points.forEachIndexed { i, p -> drawCircle(if (i == 0) Color.Blue else Color.Red, 9f, p) }
+                    }
+                    Row {
+                        TextButton({ if (points.isNotEmpty()) points.removeAt(points.lastIndex) }) { Text("Undo point") }
+                        TextButton({ points.clear() }) { Text("Clear path") }
+                    }
+                }
                 Text("Rotate: ${turn.toInt()}°"); Slider(turn, { turn = it }, valueRange = -360f..360f)
                 Text("End scale: ${(scale * 100).toInt()}%"); Slider(scale, { scale = it }, valueRange = 0.2f..3f)
                 Text("End opacity: ${(fade * 100).toInt()}%"); Slider(fade, { fade = it }, valueRange = 0f..1f)
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("Motion path (curved move)", Modifier.weight(1f))
-                    Switch(pathOn, { pathOn = it })
-                }
-                if (pathOn) {
-                    Text("Bend sideways: ${bendX.toInt()} px"); Slider(bendX, { bendX = it }, valueRange = -500f..500f)
-                    Text("Bend up/down: ${bendY.toInt()} px"); Slider(bendY, { bendY = it }, valueRange = -500f..500f)
-                }
-                Text("Easing", Modifier.padding(top = 8.dp))
-                EasePicker(ease, curve, { ease = it }, { i, v -> curve = curve.copyOf().also { c -> c[i] = v } })
+                EaseControls(ease)
             }
         },
         confirmButton = {
-            TextButton({ draw.tween(TweenSpec(count.toInt(), dx, dy, turn, scale, fade, ease, curve, pathOn, bendX, bendY)); close() }) { Text("Create") }
+            TextButton({
+                val k = draw.cw.toFloat() / boxW
+                val path = if (usePath && points.size >= 2) points.map { floatArrayOf(it.x * k, it.y * k) } else null
+                draw.tween(count.toInt(), dx, dy, turn, scale, fade, ease.ease, ease.bezier(), path)
+                close()
+            }) { Text("Create") }
+        },
+        dismissButton = { TextButton(close) { Text("Cancel") } })
+}
+
+// Cross-dissolves from this frame's drawing to another frame's drawing. This approximates a
+// shape tween; it does not morph outlines.
+@Composable
+fun ShapeTweenDialog(draw: DrawView, close: () -> Unit) {
+    var target by remember { mutableStateOf<Int?>(null) }
+    val ease = remember { EaseState() }
+    AlertDialog(onDismissRequest = close, title = { Text("Shape tween") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Fills the frames between this one and the frame you pick by fading from one drawing into the other. It blends the two drawings; it doesn't morph their outlines.")
+                Text("Tween to frame:")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    repeat(draw.frames) { f ->
+                        val thumb = remember(f) { draw.thumbnail(f).asImageBitmap() }
+                        val chosen = target == f
+                        Image(thumb, "Frame ${f + 1}", Modifier.padding(2.dp).size(48.dp)
+                            .border(if (chosen) 3.dp else 1.dp, if (chosen) Color.Red else Color.Gray)
+                            .clickable { if (f != draw.frame) target = f })
+                    }
+                }
+                Text(target?.let { "Current frame ${draw.frame + 1} to frame ${it + 1}" } ?: "Tap a frame other than the current one")
+                EaseControls(ease)
+            }
+        },
+        confirmButton = {
+            TextButton({ target?.let { draw.shapeTween(it, ease.ease, ease.bezier()) }; close() }, enabled = target != null) { Text("Create") }
         },
         dismissButton = { TextButton(close) { Text("Cancel") } })
 }
 
 @Composable
-fun ShapeTweenDialog(draw: DrawView, close: () -> Unit) {
-    var count by remember { mutableFloatStateOf(8f) }
-    var ease by remember { mutableIntStateOf(0) }
-    var curve by remember { mutableStateOf(floatArrayOf(0.25f, 0.1f, 0.25f, 1f)) }
-    AlertDialog(onDismissRequest = close, title = { Text("Shape tween") },
+fun AudioDialog(draw: DrawView, close: () -> Unit) {
+    val duration = draw.audioDurationMs.coerceAtLeast(1)
+    var start by remember { mutableFloatStateOf(draw.audioStartMs.toFloat().coerceIn(0f, duration.toFloat())) }
+    var end by remember { mutableFloatStateOf(if (draw.audioEndMs < 0) duration.toFloat() else draw.audioEndMs.toFloat().coerceIn(0f, duration.toFloat())) }
+    var volume by remember { mutableFloatStateOf(draw.audioVol) }
+    var wave by remember { mutableStateOf(draw.audioWaveform) }
+    // The waveform is analyzed in the background, so check for it for a little while.
+    LaunchedEffect(Unit) {
+        var tries = 0
+        while (wave == null && tries < 60) { delay(500); wave = draw.audioWaveform; tries++ }
+    }
+    fun commitTrim() {
+        val e = end.toInt()
+        draw.audioTrim(start.toInt(), if (e >= duration) -1 else e)
+    }
+    AlertDialog(onDismissRequest = close, title = { Text("Audio") },
+        confirmButton = { TextButton(close) { Text("Done") } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Cross-dissolves this layer from the drawing on this frame into the drawing on the end frame. First draw the end shape on its own keyframe, then pick how many frames apart they are. Frames in between are replaced.")
-                Text("Frames to the end drawing: ${count.toInt()} (ends on frame ${draw.frame + 1 + count.toInt()})")
-                Slider(count, { count = it }, valueRange = 2f..24f)
-                Text("Easing", Modifier.padding(top = 8.dp))
-                EasePicker(ease, curve, { ease = it }, { i, v -> curve = curve.copyOf().also { c -> c[i] = v } })
+                val bars = wave
+                Canvas(Modifier.fillMaxWidth().height(80.dp).background(Color(0xFF202020))) {
+                    if (bars != null) {
+                        val w = size.width / bars.size
+                        bars.forEachIndexed { i, a ->
+                            val h = (a * 3f).coerceIn(0.02f, 1f) * size.height
+                            drawRect(Color(0xFF8FD3FF), Offset(i * w, (size.height - h) / 2), androidx.compose.ui.geometry.Size(w * 0.8f, h))
+                        }
+                    }
+                    val sx = start / duration * size.width
+                    val ex = end / duration * size.width
+                    drawRect(Color(0x99000000), Offset(0f, 0f), androidx.compose.ui.geometry.Size(sx, size.height))
+                    drawRect(Color(0x99000000), Offset(ex, 0f), androidx.compose.ui.geometry.Size(size.width - ex, size.height))
+                    drawLine(Color.Green, Offset(sx, 0f), Offset(sx, size.height), 4f)
+                    drawLine(Color.Red, Offset(ex, 0f), Offset(ex, size.height), 4f)
+                }
+                if (bars == null) Text("Analyzing the audio for the waveform, or this file can't be previewed.", style = MaterialTheme.typography.labelSmall)
+                Text("Starts at ${"%.1f".format(start / 1000)} s")
+                Slider(start, { start = it.coerceAtMost(end - 100f).coerceAtLeast(0f); commitTrim() }, valueRange = 0f..duration.toFloat())
+                Text("Ends at ${"%.1f".format(end / 1000)} s of ${"%.1f".format(duration / 1000f)} s")
+                Slider(end, { end = it.coerceAtLeast(start + 100f).coerceAtMost(duration.toFloat()); commitTrim() }, valueRange = 0f..duration.toFloat())
+                Text("Volume ${(volume * 100).toInt()}%")
+                Slider(volume, { volume = it; draw.audioVolume(it) }, valueRange = 0f..1f)
+                Text("Trim decides which part plays and where it restarts when the animation loops. Scrubbing the timeline while paused seeks the audio too.",
+                    style = MaterialTheme.typography.labelSmall)
             }
-        },
-        confirmButton = { TextButton({ draw.shapeTween(count.toInt(), ease, curve); close() }) { Text("Create") } },
-        dismissButton = { TextButton(close) { Text("Cancel") } })
+        })
 }

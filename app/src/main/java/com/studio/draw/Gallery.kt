@@ -113,16 +113,15 @@ private fun Circle(icon: ImageVector, label: String, click: () -> Unit) {
 }
 
 @Composable
-fun Home(light: Boolean, toggle: () -> Unit, openSettings: () -> Unit, openGallery: () -> Unit) {
+fun Home(light: Boolean, openSettings: () -> Unit, openGallery: () -> Unit) {
     Column(Modifier.fillMaxSize().background(if (light) Color(0xFF2A5080) else Color(0xFF091A4F)).safeDrawingPadding(),
         Arrangement.Center, Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(160.dp))
         Text("ModdingStudio", style = MaterialTheme.typography.headlineLarge, color = Color.White)
-        Text("Version 0.21.1", color = Color.White)
+        Text("Version 0.22", color = Color.White)
         Spacer(Modifier.height(56.dp))
         Circle(Icons.Filled.Brush, "My Gallery", openGallery)
-        TextButton(openSettings) { Text("Settings", color = Color.White) }
-        TextButton(toggle) { Text(if (light) "Switch to dark theme" else "Switch to light theme", color = Color.White) }
+        TextButton(openSettings) { Text("Theme and settings", color = Color.White) }
     }
 }
 

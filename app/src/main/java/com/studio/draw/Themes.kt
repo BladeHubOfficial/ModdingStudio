@@ -5,41 +5,38 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
-// Named app themes. ModdingStudio follows the Light/Dark switch; the others have their own fixed look.
-object Themes {
-    val names = listOf("ModdingStudio", "Adobe Animate", "Adobe Flash", "ibisPaint", "Clip Art", "Krita")
-
-    fun isLight(name: String, current: Boolean): Boolean = when (name) {
-        "Adobe Flash", "ibisPaint", "Clip Art" -> true
-        "Adobe Animate", "Krita" -> false
-        else -> current
-    }
-
-    fun scheme(name: String, light: Boolean): ColorScheme = when (name) {
-        "Adobe Animate" -> darkColorScheme(
-            primary = Color(0xFF2D8CEB), onPrimary = Color.White,
-            background = Color(0xFF282828), surface = Color(0xFF323232), surfaceVariant = Color(0xFF454545),
-            onBackground = Color(0xFFE6E6E6), onSurface = Color(0xFFE6E6E6), onSurfaceVariant = Color(0xFFCFCFCF))
-        "Adobe Flash" -> lightColorScheme(
-            primary = Color(0xFFC8321E), onPrimary = Color.White,
-            background = Color(0xFFE8E8E8), surface = Color(0xFFEDEDED), surfaceVariant = Color(0xFFCFCFCF),
-            onBackground = Color(0xFF1F1F1F), onSurface = Color(0xFF1F1F1F), onSurfaceVariant = Color(0xFF3A3A3A))
-        "ibisPaint" -> lightColorScheme(
-            primary = Color(0xFFEA4B6B), onPrimary = Color.White,
-            background = Color(0xFFFAFAFA), surface = Color(0xFFFFFFFF), surfaceVariant = Color(0xFFE6E6E6),
-            onBackground = Color(0xFF222222), onSurface = Color(0xFF222222), onSurfaceVariant = Color(0xFF444444))
-        "Clip Art" -> lightColorScheme(
-            primary = Color(0xFF2E86DE), onPrimary = Color.White,
-            background = Color(0xFFFFFBEF), surface = Color(0xFFFFFBEF), surfaceVariant = Color(0xFFFFE9A8),
-            onBackground = Color(0xFF2B2B2B), onSurface = Color(0xFF2B2B2B), onSurfaceVariant = Color(0xFF4A4A4A))
-        "Krita" -> darkColorScheme(
-            primary = Color(0xFF3DAEE9), onPrimary = Color(0xFF0B1F2B),
-            background = Color(0xFF2B2B2B), surface = Color(0xFF31363B), surfaceVariant = Color(0xFF3D4349),
-            onBackground = Color(0xFFEFF0F1), onSurface = Color(0xFFEFF0F1), onSurfaceVariant = Color(0xFFBDC3C7))
-        else -> if (light)
-            lightColorScheme(primary = Color(0xFF3F6DB5), onPrimary = Color.White, surface = Color(0xFFF1F1F1),
-                surfaceVariant = Color(0xFFD6D6D6), onSurface = Color(0xFF1A1A1A), background = Color(0xFFF1F1F1))
-        else darkColorScheme(primary = Color(0xFFBCAFFF), onPrimary = Color(0xFF091A4F),
-            surface = Color(0xFF0E1530), surfaceVariant = Color(0xFF1C2650))
-    }
+// Each theme is a recognizable color style, not an exact clone of another app's UI.
+class AppTheme(
+    val label: String,
+    val isLight: Boolean,
+    val primary: Color,
+    val onPrimary: Color,
+    val surface: Color,
+    val surfaceVariant: Color,
+    val onSurface: Color,
+    val background: Color,
+    val backdrop: Int,
+) {
+    fun colorScheme(): ColorScheme = if (isLight)
+        lightColorScheme(primary = primary, onPrimary = onPrimary, surface = surface, surfaceVariant = surfaceVariant,
+            onSurface = onSurface, background = background)
+    else darkColorScheme(primary = primary, onPrimary = onPrimary, surface = surface, surfaceVariant = surfaceVariant,
+        onSurface = onSurface, background = background)
 }
+
+val THEMES = listOf(
+    AppTheme("ModdingStudio Dark", false, Color(0xFFBCAFFF), Color(0xFF091A4F), Color(0xFF0E1530), Color(0xFF1C2650),
+        Color(0xFFE6E6F5), Color(0xFF0E1530), android.graphics.Color.rgb(38, 40, 46)),
+    AppTheme("ModdingStudio Light", true, Color(0xFF3F6DB5), Color.White, Color(0xFFF1F1F1), Color(0xFFD6D6D6),
+        Color(0xFF1A1A1A), Color(0xFFF1F1F1), android.graphics.Color.rgb(192, 192, 192)),
+    AppTheme("Adobe Animate Theme", false, Color(0xFFFF7A59), Color(0xFF2B0A00), Color(0xFF1E1E1E), Color(0xFF2D2D2D),
+        Color(0xFFE8E8E8), Color(0xFF1E1E1E), android.graphics.Color.rgb(50, 50, 50)),
+    AppTheme("Adobe Flash Theme", true, Color(0xFF3A6EA5), Color.White, Color(0xFFECECEC), Color(0xFFD9D9D9),
+        Color(0xFF202020), Color(0xFFECECEC), android.graphics.Color.rgb(200, 200, 200)),
+    AppTheme("ibisPaint Theme", false, Color(0xFF3E7BD6), Color.White, Color(0xFF16315A), Color(0xFF234472),
+        Color(0xFFE8EEF8), Color(0xFF16315A), android.graphics.Color.rgb(192, 192, 192)),
+    AppTheme("Clip Art Theme", true, Color(0xFF00A3A3), Color.White, Color(0xFFFAFAFA), Color(0xFFE0E0E0),
+        Color(0xFF202020), Color(0xFFFAFAFA), android.graphics.Color.rgb(210, 210, 210)),
+    AppTheme("Krita Theme", false, Color(0xFFFF8A33), Color(0xFF2B1500), Color(0xFF232323), Color(0xFF2E2E2E),
+        Color(0xFFE8E8E8), Color(0xFF232323), android.graphics.Color.rgb(60, 60, 60)),
+)

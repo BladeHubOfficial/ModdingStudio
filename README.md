@@ -1,9 +1,9 @@
-# ModdingStudio 0.21.1 (Phase 21.1, not yet compiled or tested)
+# ModdingStudio 0.22 (Phase 22, not yet compiled or tested)
 
 ## Build from a phone
 1. Create a GitHub repository with a README and open a Codespace on it.
-2. Upload ModdingStudio-Phase21.1.zip into the Codespace, then run:
-   unzip -o ModdingStudio-Phase21.1.zip && rm ModdingStudio-Phase21.1.zip && git add -A && git commit -m "Phase 21.1" && git push
+2. Upload ModdingStudio-Phase22.zip into the Codespace, then run:
+   unzip -o ModdingStudio-Phase22.zip && rm ModdingStudio-Phase22.zip && git add -A && git commit -m "Phase 22" && git push
 3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase21-apk.
 4. Unzip it and install app-debug.apk.
 
@@ -108,31 +108,31 @@ Phase 21.1: fixed a build error left in Phase 21 (DrawView.kt line ~347, a stray
 - MOV videos import the same way MP4s already did (this mostly already worked; the file-name
   fallback now also recognizes .mov)
 
-Phase 22: Animation features and Settings.
+Phase 22: Animation Features and Settings.
 
 Animation:
-- Custom easing: a "Custom curve" choice in the tween dialogs with four sliders (a cubic bezier
-  curve, like CSS) and a small preview of the curve.
-- Motion path: a switch in the Motion tween dialog that makes the move follow a curve; two
-  sliders bend the path sideways and up/down.
-- Shape tween: Drawing clip settings > Shape tween. Cross-dissolves this frame's drawing into
-  the drawing on the end frame (draw the end shape on its own keyframe first).
-- Audio: Frame options > Audio settings shows a waveform and lets you trim the start and end,
-  set the volume, and scrub (drag to jump and hear a short snippet). Saved with the project.
+- Custom easing: besides Linear / Ease in / Ease out / Ease in-out there is now a Custom curve
+  with two draggable-by-slider handles (like CSS cubic-bezier), used by motion and shape tweens.
+- Motion path: in Motion tween, choose "Draw a path", tap the drawing's start point and then each
+  point it should pass through; the drawing follows that path at the eased speed.
+- Shape tween (approximate): pick another frame and the frames in between cross-dissolve from one
+  drawing to the other. It blends the two drawings; it does not morph their outlines, so the
+  checklist still lists Shape Tweening as Not Added.
+- Audio: trim start/end, volume, a waveform preview, and scrubbing the timeline while paused seeks
+  the audio. The waveform is a best-effort decode and may be blank for some files or devices.
+  Still one audio track only (no Multiple Audio Tracks or Audio Timeline lane yet).
 
-Settings (home Settings, or the menu inside a project):
-- Themes: ModdingStudio (with Dark/Light), Adobe Animate, Adobe Flash, ibisPaint, Clip Art, Krita.
-- Interpolation on zoom in: On smooths pixels when zoomed, Off keeps them sharp (default Off).
-- Quick color picker (hold): hold still with a freehand brush to pick the color under your finger.
-
-Phase 22.1: fixed a build error in Phase 22 (shape tween used a blend mode name that doesn't exist; it is now PorterDuff.Mode.ADD).
-
-Not built yet: Multiple Audio Tracks (still one audio track). The Clip Art theme is a guess at the look.
-I have not compiled or run this build.
+Settings:
+- Theme picker with 7 themes: ModdingStudio Dark, ModdingStudio Light, Adobe Animate Theme, Adobe
+  Flash Theme, ibisPaint Theme, Clip Art Theme, Krita Theme. These are color styles, not clones.
+- Interpolation on zoom in: Pixelated (default) or Smooth.
+- Quick color picker: when on, holding the brush or eraser still for about half a second samples
+  the color under your finger instead of drawing. These two toggles apply the next time you open a
+  project.
 
 ## ADOBE ANIMATE + IBIS PAINT X FEATURE CHECKLIST
 
-Audited from the source code of Phase 18 (121 of 300 rows Done, 179 Not Added). I have not compiled or run this build, so "Done" means the code for it exists and is wired into the app.
+Audited from the source code of Phase 22 (128 of 300 rows Done, 172 Not Added). I have not compiled or run this build, so "Done" means the code for it exists and is wired into the app.
 Before adding any feature from this list, ask the owner first. If they say "we don't need that", delete its row here and do not add it.
 
 | Feature | Done | Not Added |
@@ -239,7 +239,7 @@ Before adding any feature from this list, ask the owner first. If they say "we d
 | Multiple Animation Layers | ☑ | ☐ |
 | Motion Tweening | ☑ | ☐ |
 | Classic Tweening | ☐ | ☑ |
-| Shape Tweening | ☑ | ☐ |
+| Shape Tweening | ☐ | ☑ |
 | Motion Paths | ☑ | ☐ |
 | Custom Easing | ☑ | ☐ |
 | Easing Presets | ☑ | ☐ |
@@ -365,9 +365,9 @@ Before adding any feature from this list, ask the owner first. If they say "we d
 | Interactive Button Symbols | ☐ | ☑ |
 | Nested Timelines | ☐ | ☑ |
 | Motion Tween Editor | ☑ | ☐ |
-| Shape Tween Editor | ☑ | ☐ |
+| Shape Tween Editor | ☐ | ☑ |
 | Classic Tween Editor | ☐ | ☑ |
-| Motion Path Editing | ☑ | ☐ |
+| Motion Path Editing | ☐ | ☑ |
 | Motion Presets | ☐ | ☑ |
 | Custom Easing Curves | ☑ | ☐ |
 | Bone Tool | ☐ | ☑ |

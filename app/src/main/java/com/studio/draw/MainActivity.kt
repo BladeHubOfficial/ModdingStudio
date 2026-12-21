@@ -47,28 +47,12 @@ class MainActivity : ComponentActivity() {
     private var project by mutableStateOf<File?>(null)
     private var gallery by mutableStateOf(false)
     private var settingsOpen by mutableStateOf(false)
-    private var light by mutableStateOf(false)
-    private var themeName by mutableStateOf("ModdingStudio")
-    private var interpolate by mutableStateOf(false)
-    private var quickPick by mutableStateOf(false)
+    private var themeId by mutableIntStateOf(0)
+    private val light get() = THEMES[themeId].isLight
 
-    // The Dark/Light switch always belongs to the ModdingStudio theme.
-    private fun chooseTheme(v: Boolean) {
-        themeName = "ModdingStudio"
-        light = v
-        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("light", v).putString("theme", themeName).apply()
-    }
-
-    private fun pickTheme(name: String) {
-        themeName = name
-        light = Themes.isLight(name, light)
-        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("light", light).putString("theme", name).apply()
-    }
-
-    private fun applyViewSettings() {
-        if (project == null) return
-        draw.interpolate = interpolate
-        draw.quickPick = quickPick
+    private fun chooseTheme(id: Int) {
+        themeId = id.coerceIn(THEMES.indices)
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("theme", themeId).apply()
     }
 
     private var exportFirst = false
@@ -77,8 +61,6 @@ class MainActivity : ComponentActivity() {
         exportFirst = export
         val (w, h) = Projects.dims(dir)
         draw = DrawView(this, dir, w, h, getSharedPreferences("ui", MODE_PRIVATE).getInt("fps", 12))
-        draw.interpolate = interpolate
-        draw.quickPick = quickPick
         if (play) draw.play()
         project = dir
     }
@@ -91,19 +73,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Projects.migrate(filesDir)
-        val ui = getSharedPreferences("ui", MODE_PRIVATE)
-        light = ui.getBoolean("light", false)
-        themeName = ui.getString("theme", "ModdingStudio")?.takeIf { it in Themes.names } ?: "ModdingStudio"
-        interpolate = ui.getBoolean("interpolate", false)
-        quickPick = ui.getBoolean("quickpick", false)
-        setContent { MaterialTheme(colorScheme = Themes.scheme(themeName, light)) { Surface(Modifier.fillMaxSize()) {
+        themeId = getSharedPreferences("ui", MODE_PRIVATE).getInt("theme",
+            getSharedPreferences("ui", MODE_PRIVATE).getBoolean("light", false).let { if (it) 1 else 0 }).coerceIn(THEMES.indices)
+        setContent { MaterialTheme(colorScheme = THEMES[themeId].colorScheme()) { Surface(Modifier.fillMaxSize()) {
             if (settingsOpen) SettingsDialog { settingsOpen = false }
             val open = project
             BackHandler(open != null || gallery) { if (open != null) closeProject() else gallery = false }
             when {
                 open != null -> key(open) { Studio() }
                 gallery -> Gallery(filesDir, { gallery = false }) { d, play, export -> openProject(d, play, export) }
-                else -> Home(light, { chooseTheme(!light) }, { settingsOpen = true }) { gallery = true }
+                else -> Home(light, { settingsOpen = true }) { gallery = true }
             }
         } } }
     }
@@ -134,6 +113,9 @@ class MainActivity : ComponentActivity() {
         var filterMenu by remember { mutableStateOf(false) }
         var canvasMenu by remember { mutableStateOf(false) }
         var exitMenu by remember { mutableStateOf(false) }
+        val uiPrefs = remember { getSharedPreferences("ui", MODE_PRIVATE) }
+        val quickPick = remember { uiPrefs.getBoolean("quickPick", false) }
+        val smoothZoom = remember { uiPrefs.getBoolean("smoothZoom", false) }
         val refPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) try {
                 draw.reference = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { d, info, _ ->
@@ -213,7 +195,7 @@ class MainActivity : ComponentActivity() {
                     AndroidView({ draw }, Modifier.fillMaxSize()) {
                         it.setPads(topH, bottomH)
                         it.settings = settings; it.mirror = mirror; it.radial = radial; it.ruler = ruler; it.grid = grid;
-                        it.backdrop = if (light) android.graphics.Color.rgb(192, 192, 192) else android.graphics.Color.rgb(38, 40, 46); if (tool != Tool.BOX && tool != Tool.LASSO && tool != Tool.WAND) it.place(); it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
+                        it.backdrop = THEMES[themeId].backdrop; it.quickPick = quickPick; it.smoothZoom = smoothZoom; if (tool != Tool.BOX && tool != Tool.LASSO && tool != Tool.WAND) it.place(); it.tool = tool; it.brush = brush; it.brushSize = size; it.brushAlpha = alpha; it.color = color.toArgb()
                         it.onPick = { c -> color = Color(c); tool = Tool.BRUSH }
                     }
                 Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(bar).blockTouches()
@@ -333,9 +315,7 @@ class MainActivity : ComponentActivity() {
                                 leadingIcon = { Icon(Icons.Filled.Save, null) })
                             DropdownMenuItem({ Text("Export animation or sprite sheet") }, { exitMenu = false; draw.place(); exporting = true },
                                 leadingIcon = { Icon(Icons.Filled.FileDownload, null) })
-                            DropdownMenuItem({ Text(if (light) "Theme: light" else "Theme: dark") }, { exitMenu = false; chooseTheme(!light) },
-                                leadingIcon = { Icon(Icons.Filled.Settings, null) })
-                            DropdownMenuItem({ Text("Settings") }, { exitMenu = false; settingsOpen = true },
+                            DropdownMenuItem({ Text("Theme: ${THEMES[themeId].label}") }, { exitMenu = false; settingsOpen = true },
                                 leadingIcon = { Icon(Icons.Filled.Settings, null) })
                             DropdownMenuItem({ Text("Back to My Gallery") }, { exitMenu = false; closeProject() },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) })
@@ -447,10 +427,10 @@ class MainActivity : ComponentActivity() {
     private fun Frames(frame: Int, frames: Int, edits: Int, playing: Boolean, export: () -> Unit) {
         var menu by remember { mutableStateOf(false) }
         var tweening by remember { mutableStateOf(false) }
-        var shapeTweening by remember { mutableStateOf(false) }
-        var audioSettings by remember { mutableStateOf(false) }
+        var shaping by remember { mutableStateOf(false) }
         var settings by remember { mutableStateOf(false) }
         var clipSettings by remember { mutableStateOf(false) }
+        var audioSettings by remember { mutableStateOf(false) }
         val audio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 runCatching { contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -458,9 +438,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (tweening) TweenDialog(draw) { tweening = false }
-        if (shapeTweening) ShapeTweenDialog(draw) { shapeTweening = false }
-        if (audioSettings) AudioDialog(draw) { audioSettings = false }
+        if (shaping) ShapeTweenDialog(draw) { shaping = false }
         if (settings) AnimationDialog { settings = false }
+        if (audioSettings) AudioDialog(draw) { audioSettings = false }
         if (clipSettings) ListDialog("Drawing clip settings", listOf(
             "Hold frame" to { draw.addHold() },
             "Keyframe" to { draw.key(false) },
@@ -469,8 +449,8 @@ class MainActivity : ComponentActivity() {
             "Move right" to { draw.moveFrame(1) },
             "Copy frame" to { draw.copyFrame() },
             "Paste frame" to { draw.pasteFrame() },
+            "Shape tween…" to { shaping = true },
             "Motion tween…" to { tweening = true },
-            "Shape tween…" to { shapeTweening = true },
         )) { clipSettings = false }
         Column(Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)).padding(4.dp)) {
             Text("${frame + 1}/$frames", style = MaterialTheme.typography.labelSmall)
@@ -492,7 +472,7 @@ class MainActivity : ComponentActivity() {
                         DropdownMenuItem({ Text(if (draw.hasAudio) "Remove audio track" else "Add audio track") },
                             { menu = false; if (draw.hasAudio) draw.setAudio(null) else audio.launch(arrayOf("audio/*")) },
                             leadingIcon = { Icon(Icons.Filled.Add, null) })
-                        if (draw.hasAudio) DropdownMenuItem({ Text("Audio settings (trim, volume, waveform)") }, { menu = false; audioSettings = true },
+                        if (draw.hasAudio) DropdownMenuItem({ Text("Audio settings (trim, volume)") }, { menu = false; audioSettings = true },
                             leadingIcon = { Icon(Icons.Filled.Tune, null) })
                         DropdownMenuItem({ Text("Export animation or sprite sheet") }, { menu = false; export() },
                             leadingIcon = { Icon(Icons.Filled.FileDownload, null) })
@@ -625,6 +605,8 @@ class MainActivity : ComponentActivity() {
     private fun SettingsDialog(close: () -> Unit) {
         val prefs = remember { getSharedPreferences("ui", MODE_PRIVATE) }
         var fps by remember { mutableIntStateOf(prefs.getInt("fps", 12)) }
+        var quickPick by remember { mutableStateOf(prefs.getBoolean("quickPick", false)) }
+        var smoothZoom by remember { mutableStateOf(prefs.getBoolean("smoothZoom", false)) }
         AlertDialog(onDismissRequest = close, title = { Text("Settings") }, confirmButton = { TextButton(close) { Text("Done") } },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -632,26 +614,21 @@ class MainActivity : ComponentActivity() {
                     Stepper("$fps", fps.toFloat(), 1f..60f, 1f) { fps = it.toInt(); prefs.edit().putInt("fps", fps).apply() }
                     Text("New and imported projects start at this speed. Existing projects keep their own.", style = MaterialTheme.typography.labelSmall)
                     Text("Theme", Modifier.padding(top = 12.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        Themes.names.forEach { n -> FilterChip(themeName == n, { pickTheme(n) }, { Text(n) }, Modifier.padding(end = 6.dp)) }
-                    }
-                    if (themeName == "ModdingStudio") Row {
-                        FilterChip(!light, { chooseTheme(false) }, { Text("Dark") })
-                        FilterChip(light, { chooseTheme(true) }, { Text("Light") }, Modifier.padding(start = 6.dp))
-                    }
-                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Interpolation on zoom in")
-                            Text("Smooths pixels when you zoom in. Off keeps them sharp.", style = MaterialTheme.typography.labelSmall)
+                    THEMES.forEachIndexed { i, t ->
+                        Row(Modifier.fillMaxWidth().clickable { chooseTheme(i) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(themeId == i, { chooseTheme(i) })
+                            Box(Modifier.size(20.dp).background(t.primary).padding(end = 4.dp))
+                            Text(t.label, Modifier.padding(start = 8.dp))
                         }
-                        Switch(interpolate, { interpolate = it; prefs.edit().putBoolean("interpolate", it).apply(); applyViewSettings() })
                     }
-                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Quick color picker (hold)")
-                            Text("Hold still on the canvas with a brush to pick the color under your finger.", style = MaterialTheme.typography.labelSmall)
-                        }
-                        Switch(quickPick, { quickPick = it; prefs.edit().putBoolean("quickpick", it).apply(); applyViewSettings() })
+                    Text("Interpolation on zoom in", Modifier.padding(top = 12.dp))
+                    Row {
+                        FilterChip(!smoothZoom, { smoothZoom = false; prefs.edit().putBoolean("smoothZoom", false).apply() }, { Text("Pixelated") })
+                        FilterChip(smoothZoom, { smoothZoom = true; prefs.edit().putBoolean("smoothZoom", true).apply() }, { Text("Smooth") }, Modifier.padding(start = 6.dp))
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(quickPick, { quickPick = it; prefs.edit().putBoolean("quickPick", it).apply() })
+                        Text("Quick color picker: hold the brush or eraser briefly to sample a color")
                     }
                 }
             })
