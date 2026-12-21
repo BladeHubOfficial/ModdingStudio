@@ -90,7 +90,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
                 if (playMode == 2) done = true else frame = 0
             } else frame++
             if (done) playing = false else postDelayed(this, 1000L / fps)
-            if (!playing) player?.pause() else if (frame == 0) player?.seekTo(0)
+            if (!playing) player?.pause() else if (frame == 0) player?.seekTo(audioStartMs) else audioGuard()
             changed()
         }
     }
@@ -134,7 +134,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         playing = !playing
         direction = 1
         removeCallbacks(tick)
-        if (playing) { player?.seekTo((frame * 1000L / fps).toInt()); player?.start() } else player?.pause()
+        if (playing) { player?.seekTo(audioStartMs + (frame * 1000L / fps).toInt()); player?.start() } else player?.pause()
         if (playing) {
             if (frame == frames - 1) frame = 0
             postDelayed(tick, 1000L / fps)
@@ -229,6 +229,14 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         set(v) { field = v; invalidate() }
     private var player: MediaPlayer? = null
     val hasAudio get() = player != null
+    var audioUri: Uri? = null
+    var audioStartMs = 0
+    var audioEndMs = 0
+    var audioVolume = 1f
+    val audioLengthMs get() = player?.duration ?: 0
+    var interpolate = false
+        set(v) { field = v; invalidate() }
+    var quickPick = false
     var onionAlpha = 70
     var onionRange = 1
     private val gridPaint = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 0f; color = Color.argb(110, 128, 128, 128) }
@@ -363,10 +371,46 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
     fun setAudio(uri: Uri?) {
         player?.release()
         player = null
+        audioUri = null
         val note = File(root, "audio.txt")
-        if (uri == null) { note.delete(); return }
+        val cfg = File(root, "audio_cfg.txt")
+        if (uri == null) { note.delete(); cfg.delete(); audioStartMs = 0; audioEndMs = 0; audioVolume = 1f; return }
         player = runCatching { MediaPlayer().apply { setDataSource(context, uri); prepare() } }.getOrNull()
-        if (player == null) toast("Couldn't open that audio") else note.writeText(uri.toString())
+        if (player == null) { toast("Couldn't open that audio"); return }
+        val same = note.exists() && note.readText() == uri.toString()
+        val parts = if (same && cfg.exists()) cfg.readText().split(",") else null
+        audioUri = uri
+        audioStartMs = parts?.getOrNull(0)?.toIntOrNull() ?: 0
+        audioEndMs = parts?.getOrNull(1)?.toIntOrNull() ?: 0
+        audioVolume = parts?.getOrNull(2)?.toFloatOrNull() ?: 1f
+        if (!same) cfg.delete()
+        note.writeText(uri.toString())
+        applyAudio()
+    }
+
+    fun applyAudio() { player?.setVolume(audioVolume, audioVolume) }
+
+    fun saveAudioSettings() {
+        applyAudio()
+        File(root, "audio_cfg.txt").writeText("$audioStartMs,$audioEndMs,$audioVolume")
+    }
+
+    // Stops the track at the trim end while the animation is still playing.
+    private fun audioGuard() {
+        val p = player ?: return
+        if (audioEndMs > 0 && p.currentPosition >= audioEndMs) p.pause()
+    }
+
+    private val scrubStop = Runnable { if (!playing) player?.pause() }
+
+    // Jumps to a spot in the track and plays a short snippet so you can hear where you are.
+    fun scrub(ms: Int) {
+        val p = player ?: return
+        if (playing) return
+        p.seekTo(ms.coerceIn(0, max(p.duration, 0)))
+        p.start()
+        removeCallbacks(scrubStop)
+        postDelayed(scrubStop, 180)
     }
 
     private fun load(f: File): Bitmap {
@@ -613,7 +657,7 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
             if (!l.visible || l in exportExclude) return@forEach
             val group = Paint().apply { alpha = (l.opacity * 255).toInt(); blendMode = l.mode }
             canvas.saveLayer(0f, 0f, side.toFloat(), side.toFloat(), group)
-            canvas.drawBitmap(l.bitmap, 0f, 0f, null)
+            canvas.drawBitmap(l.bitmap, 0f, 0f, if (live && interpolate) smooth else null)
             val held = lifted
             if (live && held != null && held.target === l.bitmap) canvas.drawBitmap(held.image, held.matrix, smooth)
             if (live && drawing && l == active) {
@@ -968,10 +1012,20 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         float(image)
     }
 
+    private fun easeAt(k: Float, ease: Int, c: FloatArray): Float = when (ease) {
+        1 -> k * k
+        2 -> 1 - (1 - k) * (1 - k)
+        3 -> k * k * (3 - 2 * k)
+        4 -> Ease.bezier(k, c[0], c[1], c[2], c[3])
+        else -> k
+    }
+
     // Bakes a motion tween: later frames of this layer become moved, turned, scaled and faded copies of this frame.
-    fun tween(count: Int, dx: Float, dy: Float, turn: Float, scale: Float, endAlpha: Float, ease: Int) {
+    // With a motion path the move follows a curve bent by (bendX, bendY) instead of a straight line.
+    fun tween(s: TweenSpec) {
         place()
         if (active.locked) return toast("Layer is locked")
+        val count = s.count
         if (!room(count)) return
         val src = real(active.cels[frame])
         while (frame + count >= frames) { layers.forEach { it.cels.add(it.cels.last()) }; frames++ }
@@ -982,16 +1036,37 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         val cx = if (r < 0) side / 2f else (l + r) / 2f
         val cy = if (r < 0) side / 2f else (t + u) / 2f
         for (i in 1..count) {
-            val k = i / count.toFloat()
-            val e = when (ease) { 1 -> k * k; 2 -> 1 - (1 - k) * (1 - k); 3 -> k * k * (3 - 2 * k); else -> k }
-            val s = 1 + (scale - 1) * e
+            val e = easeAt(i / count.toFloat(), s.ease, s.curve)
+            val sc = 1 + (s.scale - 1) * e
+            val tx = if (s.pathOn) 2 * (1 - e) * e * (s.dx / 2 + s.bendX) + e * e * s.dx else s.dx * e
+            val ty = if (s.pathOn) 2 * (1 - e) * e * (s.dy / 2 + s.bendY) + e * e * s.dy else s.dy * e
             val m = Matrix().apply {
-                postScale(s, s, cx, cy)
-                postRotate(turn * e, cx, cy)
-                postTranslate(dx * e, dy * e)
+                postScale(sc, sc, cx, cy)
+                postRotate(s.turn * e, cx, cy)
+                postTranslate(tx, ty)
             }
-            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (255 * (1 + (endAlpha - 1) * e)).toInt().coerceIn(0, 255) }
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (255 * (1 + (s.endAlpha - 1) * e)).toInt().coerceIn(0, 255) }
             active.cels[frame + i] = blankCel(side).also { Canvas(it).drawBitmap(src, m, paint) }
+        }
+        changed()
+    }
+
+    // Shape tween: cross-dissolves from this frame's drawing into the drawing on the end frame.
+    fun shapeTween(count: Int, ease: Int, curve: FloatArray) {
+        place()
+        if (active.locked) return toast("Layer is locked")
+        if (count < 2) return toast("Use at least 2 frames")
+        if (frame + count >= frames) return toast("Draw the end shape on frame ${frame + count + 1} first")
+        val from = real(active.cels[frame])
+        val to = real(active.cels[frame + count])
+        if (from === to) return toast("Frame ${frame + count + 1} needs its own drawing (make a keyframe there)")
+        for (i in 1 until count) {
+            val e = easeAt(i / count.toFloat(), ease, curve).coerceIn(0f, 1f)
+            val out = blankCel(side)
+            val c = Canvas(out)
+            c.drawBitmap(from, 0f, 0f, Paint().apply { alpha = (255 * (1 - e)).toInt() })
+            c.drawBitmap(to, 0f, 0f, Paint().apply { alpha = (255 * e).toInt(); xfermode = PorterDuffXfermode(PorterDuff.Mode.PLUS) })
+            active.cels[frame + i] = out
         }
         changed()
     }
@@ -1288,10 +1363,39 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         val (x, y) = toDoc(e.x, e.y).map { floor(it).toInt() }
         if (x !in 0 until cw || y !in 0 until ch) return
         if (tool == Tool.PICK) {
-            val one = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-            Canvas(one).apply { drawColor(Color.WHITE); translate(-x.toFloat(), -y.toFloat()); compose(this) }
-            onPick(one.getPixel(0, 0))
+            onPick(sampleColor(x, y))
         } else if (tool == Tool.WAND) wand(x, y) else if (tool == Tool.POLY || tool == Tool.CURVE) addPoint(x, y) else if (writable()) fill(x, y)
+    }
+
+    private fun sampleColor(x: Int, y: Int): Int {
+        val one = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        Canvas(one).apply { drawColor(Color.WHITE); translate(-x.toFloat(), -y.toFloat()); compose(this) }
+        return one.getPixel(0, 0)
+    }
+
+    // Quick color picker: hold still on the canvas with a freehand brush to sample the color under your finger.
+    private var holdX = 0f
+    private var holdY = 0f
+    private val holdPick = Runnable {
+        if (!drawing || !quickPick || playing) return@Runnable
+        val (x, y) = toDoc(holdX, holdY).map { floor(it).toInt() }
+        if (x !in 0 until cw || y !in 0 until ch) return@Runnable
+        drawing = false
+        stroke.eraseColor(0)
+        dirty.setEmpty()
+        points.clear()
+        raw.clear()
+        curOn = false
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        onPick(sampleColor(x, y))
+        invalidate()
+    }
+
+    private fun scheduleHold(e: MotionEvent) {
+        removeCallbacks(holdPick)
+        if (!quickPick || !drawing || shaped || ruler || eraser || lifted != null) return
+        holdX = e.x; holdY = e.y
+        postDelayed(holdPick, 450)
     }
 
     private fun writable(): Boolean {
@@ -1410,7 +1514,12 @@ class DrawView(context: Context, private val root: File, val cw: Int, val ch: In
         if (playing) return true
         val oldRing = Rect(ringArea)
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { curOn = cursorTool; curX = e.x; curY = e.y; begin(e) }
+            MotionEvent.ACTION_MOVE -> if (hypot(e.x - holdX, e.y - holdY) > 18f) removeCallbacks(holdPick)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> removeCallbacks(holdPick)
+            else -> {}
+        }
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { curOn = cursorTool; curX = e.x; curY = e.y; begin(e); scheduleHold(e) }
             MotionEvent.ACTION_POINTER_DOWN -> { curOn = false; drawing = false; tap = false; marking = false; dragging = false; gesture(e, false) }
             MotionEvent.ACTION_MOVE ->
                 if (e.pointerCount >= 2) gesture(e, span > 0f)

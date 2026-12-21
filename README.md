@@ -108,6 +108,26 @@ Phase 21.1: fixed a build error left in Phase 21 (DrawView.kt line ~347, a stray
 - MOV videos import the same way MP4s already did (this mostly already worked; the file-name
   fallback now also recognizes .mov)
 
+Phase 22: Animation features and Settings.
+
+Animation:
+- Custom easing: a "Custom curve" choice in the tween dialogs with four sliders (a cubic bezier
+  curve, like CSS) and a small preview of the curve.
+- Motion path: a switch in the Motion tween dialog that makes the move follow a curve; two
+  sliders bend the path sideways and up/down.
+- Shape tween: Drawing clip settings > Shape tween. Cross-dissolves this frame's drawing into
+  the drawing on the end frame (draw the end shape on its own keyframe first).
+- Audio: Frame options > Audio settings shows a waveform and lets you trim the start and end,
+  set the volume, and scrub (drag to jump and hear a short snippet). Saved with the project.
+
+Settings (home Settings, or the menu inside a project):
+- Themes: ModdingStudio (with Dark/Light), Adobe Animate, Adobe Flash, ibisPaint, Clip Art, Krita.
+- Interpolation on zoom in: On smooths pixels when zoomed, Off keeps them sharp (default Off).
+- Quick color picker (hold): hold still with a freehand brush to pick the color under your finger.
+
+Not built yet: Multiple Audio Tracks (still one audio track). The Clip Art theme is a guess at the look.
+I have not compiled or run this build.
+
 ## ADOBE ANIMATE + IBIS PAINT X FEATURE CHECKLIST
 
 Audited from the source code of Phase 18 (121 of 300 rows Done, 179 Not Added). I have not compiled or run this build, so "Done" means the code for it exists and is wired into the app.
@@ -217,9 +237,9 @@ Before adding any feature from this list, ask the owner first. If they say "we d
 | Multiple Animation Layers | ☑ | ☐ |
 | Motion Tweening | ☑ | ☐ |
 | Classic Tweening | ☐ | ☑ |
-| Shape Tweening | ☐ | ☑ |
-| Motion Paths | ☐ | ☑ |
-| Custom Easing | ☐ | ☑ |
+| Shape Tweening | ☑ | ☐ |
+| Motion Paths | ☑ | ☐ |
+| Custom Easing | ☑ | ☐ |
 | Easing Presets | ☑ | ☐ |
 | Frame Labels | ☐ | ☑ |
 | Animation Symbols | ☐ | ☑ |
@@ -237,11 +257,11 @@ Before adding any feature from this list, ask the owner first. If they say "we d
 | Layer Parenting | ☐ | ☑ |
 | Layer Depth | ☐ | ☑ |
 | Audio Timeline | ☐ | ☑ |
-| Audio Waveform | ☐ | ☑ |
-| Audio Trimming | ☐ | ☑ |
-| Audio Volume Adjustment | ☐ | ☑ |
+| Audio Waveform | ☑ | ☐ |
+| Audio Trimming | ☑ | ☐ |
+| Audio Volume Adjustment | ☑ | ☐ |
 | Multiple Audio Tracks | ☐ | ☑ |
-| Audio Scrubbing | ☐ | ☑ |
+| Audio Scrubbing | ☑ | ☐ |
 | Animation Sound Synchronization | ☑ | ☐ |
 | Animated GIF Export | ☑ | ☐ |
 | Animation Video Export | ☑ | ☐ |
@@ -343,11 +363,11 @@ Before adding any feature from this list, ask the owner first. If they say "we d
 | Interactive Button Symbols | ☐ | ☑ |
 | Nested Timelines | ☐ | ☑ |
 | Motion Tween Editor | ☑ | ☐ |
-| Shape Tween Editor | ☐ | ☑ |
+| Shape Tween Editor | ☑ | ☐ |
 | Classic Tween Editor | ☐ | ☑ |
-| Motion Path Editing | ☐ | ☑ |
+| Motion Path Editing | ☑ | ☐ |
 | Motion Presets | ☐ | ☑ |
-| Custom Easing Curves | ☐ | ☑ |
+| Custom Easing Curves | ☑ | ☐ |
 | Bone Tool | ☐ | ☑ |
 | Inverse Kinematics | ☐ | ☑ |
 | Character Rigging | ☐ | ☑ |
