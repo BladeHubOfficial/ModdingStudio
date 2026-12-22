@@ -1,10 +1,13 @@
-# ModdingStudio 0.22 (Phase 22, not yet compiled or tested)
+# ModdingStudio 0.23 (Phase 23, not yet compiled or tested)
 
 ## Build from a phone
 1. Create a GitHub repository with a README and open a Codespace on it.
-2. Upload ModdingStudio-Phase22.zip into the Codespace, then run:
-   unzip -o ModdingStudio-Phase22.zip && rm ModdingStudio-Phase22.zip && git add -A && git commit -m "Phase 22" && git push
-3. In the repository's Actions tab, open the finished run and download ModdingStudio-Phase21-apk.
+2. Upload ModdingStudio-Phase23.zip into the Codespace, then run:
+   rm -rf app/src/main/java && unzip -o ModdingStudio-Phase23.zip && rm ModdingStudio-Phase23.zip && git add -A && git commit -m "Phase 23" && git push
+   (The rm -rf first removes old source files. Without it, a file that an earlier phase had and this one
+   dropped stays in the repository and can break the build with "conflicting overloads".)
+3. In the repository's Actions tab, open the newest finished run and download the APK artifact (its name
+   comes from your workflow file, so it may still say Phase21).
 4. Unzip it and install app-debug.apk.
 
 ## Build on a computer
@@ -130,9 +133,42 @@ Settings:
   the color under your finger instead of drawing. These two toggles apply the next time you open a
   project.
 
+Phase 23: Brushes, Layers and Color.
+
+Brushes (open Brush settings; the new tabs are Texture and Blend, and tilt is under Dynamic):
+- Brush textures: None, Paper, Canvas, Grain, Hatch, Halftone, each with strength and size. The
+  texture is multiplied into the stroke and stays fixed to the canvas like paper grain. It does not
+  appear in the small preview in the settings dialog, only in real strokes. The eraser ignores it.
+- Brush blending: each brush can draw with Multiply, Screen, Overlay, Darken, Lighten, Color dodge,
+  Color burn, Soft light, Hard light, Difference or Add. This is a blend mode for the stroke, not a
+  smudge or color-mixing tool (that is not added).
+- Tilt sensitivity: with a stylus that reports pen angle, leaning the pen can widen and/or lighten the
+  line (two sliders). Fingers and mice are not affected. Untested on real hardware.
+- Brush library and search: Tools menu, "Brush library", or the first item of the brush menu. 18
+  ready-made brushes in Basic / Textured / Blend / Tilt, plus your own saved brushes (rename and
+  delete any of them). Search matches names, brush type, texture and blend names. All new settings
+  are saved in custom brushes.
+
+Layers:
+- Layer masks: in the layer panel, "Add mask" gives Show all, Hide all, or "Alpha mask from this
+  layer" (opaque where this frame of the layer has drawing). One mask covers every frame of the
+  layer. "Edit mask" sends the brush, eraser, fill, gradient and shapes to the mask: brush shows the
+  layer, eraser hides it. While editing, hidden parts of the layer show faintly and strokes preview
+  in red. Masks can be turned on/off, inverted and deleted, are saved with the project, support
+  undo/redo, and are copied by Duplicate layer. Merge down applies the upper layer's mask but asks
+  you to delete a mask on the lower layer first. There is no "apply mask to pixels" yet.
+- Guide layers: turn on "Guide layer" for a layer. It shows while you draw but is left out of
+  every export (PNG/JPG, GIF, MP4, sprite sheets) and out of the gallery thumbnail.
+
+Color:
+- Color wheel styles, switchable at the top of the color dialog: Legacy (the old wheel), ibisPaint
+  (hue ring with a saturation/value square) and Adobe (square plus hue bar). The choice is remembered.
+- Custom palettes: create, rename and delete palettes, add the current color, tap a swatch to use
+  it and long-press to remove it. They are saved on the device and shared by all projects.
+
 ## ADOBE ANIMATE + IBIS PAINT X FEATURE CHECKLIST
 
-Audited from the source code of Phase 22 (128 of 300 rows Done, 172 Not Added). I have not compiled or run this build, so "Done" means the code for it exists and is wired into the app.
+Audited from the source code of Phase 23 (135 of 300 rows Done, 165 Not Added). I have not compiled or run this build, so "Done" means the code for it exists and is wired into the app.
 Before adding any feature from this list, ask the owner first. If they say "we don't need that", delete its row here and do not add it.
 
 | Feature | Done | Not Added |
@@ -158,13 +194,13 @@ Before adding any feature from this list, ask the owner first. If they say "we d
 | Brush Stabilization | ☑ | ☐ |
 | Stroke Prediction | ☐ | ☑ |
 | Pressure Sensitivity | ☑ | ☐ |
-| Tilt Sensitivity | ☐ | ☑ |
-| Brush Textures | ☐ | ☑ |
-| Brush Blending | ☐ | ☑ |
+| Tilt Sensitivity | ☑ | ☐ |
+| Brush Textures | ☑ | ☐ |
+| Brush Blending | ☑ | ☐ |
 | Custom Brush Creation | ☑ | ☐ |
 | Brush Import / Export | ☐ | ☑ |
 | Brush Presets | ☑ | ☐ |
-| Brush Search | ☐ | ☑ |
+| Brush Search | ☑ | ☐ |
 | Brush Rotation | ☑ | ☐ |
 | Symmetry Drawing | ☑ | ☐ |
 | Shape Recognition | ☐ | ☑ |
@@ -203,8 +239,8 @@ Before adding any feature from this list, ask the owner first. If they say "we d
 | Blending Modes | ☑ | ☐ |
 | Layer Clipping | ☑ | ☐ |
 | Alpha Lock | ☑ | ☐ |
-| Alpha Mask | ☐ | ☑ |
-| Layer Masks | ☐ | ☑ |
+| Alpha Mask | ☑ | ☐ |
+| Layer Masks | ☑ | ☐ |
 | Layer Duplication | ☑ | ☐ |
 | Layer Merging | ☑ | ☐ |
 | Layer Reordering | ☑ | ☐ |
@@ -270,7 +306,7 @@ Before adding any feature from this list, ask the owner first. If they say "we d
 | Individual Frame Export | ☑ | ☐ |
 | Spritesheet Export | ☑ | ☐ |
 | Color Picker | ☑ | ☐ |
-| Custom Color Palettes | ☐ | ☑ |
+| Custom Color Palettes | ☑ | ☐ |
 | HEX / RGB / HSV Input | ☑ | ☐ |
 | Gradient Fill | ☑ | ☐ |
 | Linear Gradient | ☑ | ☐ |
